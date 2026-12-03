@@ -226,6 +226,8 @@ _claim_take() { # _claim_take <slot> <reason>
     printf 'export AGENTWS_WS=%s\n'    "$(sq "$d")"
     printf 'export WS=%s\n'            "$(sq "$d")"
     printf 'export AGENTWS_LABEL=%s\n' "$(sq "$(slot_label "$s")")"
+    w="$(lock_read "$s" session 2>/dev/null || true)"
+    if [ -n "$w" ] && session_exists "$w"; then session_env_lines "$w"; fi
     [ -z "$envlines" ] || printf '%s\n' "$envlines"
   else
     printf '%s\n' "$d"

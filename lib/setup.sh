@@ -115,30 +115,54 @@ cmd_hook() {
     session-start)
       local out
       out="$( ( config_load && provider_load && slot_context ) 2>/dev/null )" || out=""
-      if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+      if [ -n "$out" ]; then printf '%s\n' "$out"; hook_export_session; return 0; fi
       ( config_load && provider_load && tend_notice ) 2>/dev/null || true
       out="$("$AGENTWS_BIN_DIR/agentws" free 2>/dev/null)" || return 0
       [ -n "$out" ] || return 0
       printf 'agentws farm (claim a slot before any checkout of the farmed repo; see the agentws skill):\n%s\n' "$out"
+      ( config_load && provider_load && session_context ) 2>/dev/null || true
+      hook_export_session
       ;;
     pre-tool-use)
       # Silent allow on anything unexpected: no jq, no farm, unparseable input.
       command -v jq >/dev/null 2>&1 || return 0
       local input reason
       input="$(cat)"
-      reason="$( (hook_guard "$input") 2>/dev/null | sed -n 's/^deny://p' | tail -1)" || reason=""
-      [ -n "$reason" ] || return 0
-      jq -cn --arg r "agentws: $reason" \
-        '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+      local verdict note
+      verdict="$( (hook_guard "$input") 2>/dev/null)" || verdict=""
+      reason="$(printf '%s\n' "$verdict" | sed -n 's/^deny://p' | tail -1)"
+      if [ -n "$reason" ]; then
+        jq -cn --arg r "agentws: $reason" \
+          '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+        return 0
+      fi
+      # A note informs the model and decides nothing: no permissionDecision, so
+      # the user's permission settings still apply to the call.
+      note="$(printf '%s\n' "$verdict" | sed -n 's/^note://p' | tail -1)"
+      [ -n "$note" ] || return 0
+      jq -cn --arg c "agentws: $note" \
+        '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$c}}'
       ;;
     *) printf 'hook: unknown event %s (session-start, pre-tool-use)\n' "${1:-}" >&2; return 2 ;;
   esac
   return 0
 }
 
+# The bound session, exported to the agent's later Bash commands through
+# Claude Code's CLAUDE_ENV_FILE (SessionStart only). Silent without either.
+hook_export_session() {
+  [ -n "${CLAUDE_ENV_FILE:-}" ] || return 0
+  ( config_load && provider_load && id="$(session_resolve)" && session_env_lines "$id" >> "$CLAUDE_ENV_FILE" ) \
+    2>/dev/null || true
+  return 0
+}
+
 # hook pre-tool-use: the agentws contract as a Claude Code PreToolUse guard,
 # for a session whose cwd is inside a slot. Prints "deny:<reason>" to refuse;
 # prints nothing to allow. An orchestrator at the farm root is not guarded.
+# Any session, in a slot or not, gets "note:<text>" when it writes what looks
+# like a session artifact at the farm root or a slot root: a nudge, never a
+# denial.
 hook_guard() { # hook_guard <hook-input-json>
   local in="$1" cwd tool path cmd="" mine target
   tool="$(printf '%s' "$in" | jq -r '.tool_name // empty' 2>/dev/null)" || return 0
@@ -155,6 +179,10 @@ hook_guard() { # hook_guard <hook-input-json>
   cd "$cwd" 2>/dev/null || return 0
   config_load || return 0
   provider_load || return 0
+  if [ "$tool" = Write ]; then
+    path="$(printf '%s' "$in" | jq -r '.tool_input.file_path // empty')"
+    case "$path" in '') ;; /*) _guard_artifact_note "$path" ;; *) _guard_artifact_note "$cwd/$path" ;; esac
+  fi
   mine="$(slot_from_dir "$(pwd -P)")" || return 0
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit)
@@ -172,6 +200,33 @@ hook_guard() { # hook_guard <hook-input-json>
     Bash) _guard_bash "$cmd" ;;
   esac
   return 0
+}
+
+# A new file that looks like a session artifact, written straight into the
+# farm root (anything but the farm's own config and docs) or a slot root (only
+# names agents use for session notes), gets a pointer to the session folder.
+_guard_artifact_note() { # _guard_artifact_note <abs-path>
+  local p dir base s where sid dest
+  p="$(_guard_resolve "$1")"
+  dir="$(dirname "$p")"; base="$(basename "$p")"
+  if [ "$dir" = "$AGENTWS_ROOT" ]; then
+    case "$base" in
+      .agentws.yml|AGENTWS.md|AGENTS.md|CLAUDE.md|README*|.mcp.json|.gitignore) return 0 ;;
+    esac
+    where="the farm root"
+  elif s="$(slot_from_dir "$dir")" && [ "$(cd "$(provider_slot_path "$s")" 2>/dev/null && pwd -P)" = "$dir" ]; then
+    case "$base" in
+      SESSION*|REPORT*|HANDOFF*|DECISIONS*|PLAN*|AUDIT*|NOTES*|PROMPT*|GOAL*|*.log) ;;
+      *) return 0 ;;
+    esac
+    where="the root of slot $s ($(slot_name "$s"))"
+  else
+    return 0
+  fi
+  if sid="$(session_resolve)"; then dest="$(session_dir "$sid")"
+  else dest="$(sessions_dir)/<id> (created by your first agentws claim; agentws session path)"; fi
+  printf 'note:%s is in %s. Session artifacts (SESSION.md, DECISIONS.md, reports/, logs/, scratch/, private/) belong in %s. Write it there unless this file is part of the repository or the farm configuration.\n' \
+    "$1" "$where" "$dest"
 }
 
 # Lexically normalised (no . or ..), then the final symlink chain and the

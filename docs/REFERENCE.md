@@ -16,6 +16,11 @@
 | `lock <slot> "reason"` / `unlock <slot>` | Lock or release a specific slot. `lock --takeover <slot> [reason]` re-binds a lock whose owner is yours to the current `AGENTWS_PID` and, if given, a new reason, in one atomic rewrite (use it after a session restart instead of `unlock` then `lock`). It never takes another owner's lock. |
 | `locks` | All locks with age and remaining TTL. |
 | `checkpoint set\|show\|clear [slot]` | Record or read where the task in a slot stands. `set` merges `--phase`, `--pr`, `--next`, `--note`, and `--body-file F`. The slot defaults to the one holding the current directory. See Checkpoints. |
+| `session [show\|path\|env] [id]` | The agentws session you work in (see Sessions): `show` its status, slots, and files; `path` its folder; `env` export lines for a shell. Without an id, the bound one. |
+| `session list [--all]` | Open sessions, most recently used first; `--all` adds closed and archived ones. |
+| `session resume <id>` | Continue an earlier session from a new agent session: binds this harness session to it, reopens it, and unpacks it if it was archived. |
+| `session close [id]` | Mark a session finished; `--summary TEXT` records one line for whoever looks next. |
+| `session prune` | Apply retention now: compress unused sessions, remove old archives. `--dry-run` previews. `tend` runs it on every pass. |
 | `recycle <slot>` / `done <slot>` | After merge: fetch, park detached at `origin/<default>`, delete the task branch, release. Takes over another owner's lock only when it is stale and the slot is provably finished (see Maintenance). If another checkout still has the branch, it names that checkout and keeps the lock. |
 | `reap` | Recycle every slot with a stale or no lock, a branch gone upstream or merged into `origin/<default>`, and a clean tree (or only submodule lag). Never touches an active lock, the reference or excluded slots, or real uncommitted changes (listed and refused). Asks once; `--yes` skips it, `--dry-run` previews, `--json` needs one of them. |
 | `refresh [slot...]` | Park idle slots detached at `origin/<default>`, healing phantom dirt. |
@@ -60,9 +65,12 @@ the new `AGENTWS_PID`.
 found again by their `hook session-start` and `hook pre-tool-use` commands so
 re-running setup never duplicates them and `--remove` removes only them.
 
-`hook session-start` prints the farm table, or, when the session starts
-inside a locked slot, that slot's claim notice and checkpoint (see Claim
-notice). It is silent with exit 0 when there is no farm.
+`hook session-start` prints the farm table and the session context: the
+bound session's folder and rules, or the open sessions an agent could resume.
+When the session starts inside a locked slot it prints that slot's claim
+notice and checkpoint instead (see Claim notice). A bound session is appended
+to `CLAUDE_ENV_FILE` as `AGENTWS_SESSION` and `AGENTWS_SESSION_DIR`, so later
+Bash commands see it. It is silent with exit 0 when there is no farm.
 
 `hook pre-tool-use` is a PreToolUse guard (matcher
 `Write|Edit|MultiEdit|NotebookEdit|Bash`). It applies only when the session's
@@ -78,6 +86,15 @@ directory is inside a slot, and then denies:
 
 "Inside a slot" is decided by the session's directory, not by who holds the
 lock.
+
+For every session, inside a slot or not, a `Write` of a new file directly in
+the farm root (other than `.agentws.yml`, `AGENTWS.md`, `AGENTS.md`,
+`CLAUDE.md`, `README*`, `.mcp.json`, `.gitignore`), or of a session-style
+name (`SESSION*`, `REPORT*`, `HANDOFF*`, `DECISIONS*`, `PLAN*`, `AUDIT*`,
+`NOTES*`, `PROMPT*`, `GOAL*`, `*.log`) directly in a slot root, gets an
+`additionalContext` note naming the session folder. The note carries no
+`permissionDecision`, so the call still goes through the user's permission
+settings; a denial above wins over it.
 
 Anything else is allowed silently, and so is everything when there is no
 farm, no `jq`, or input it cannot parse. A session outside every slot, such
@@ -122,6 +139,8 @@ the farm.
 | `tend_reap` | `true` | Recycle a slot only when all hold: its lock is stale (owner process dead or TTL passed) or absent, its branch is merged into or gone from origin, its tree has no tracked or untracked change, and every commit is on origin or its content is already in `origin/<default>` (a squash merge). Anything else, including a stale lock that fails one of these, is reported and left for manual review with the lock untouched. |
 | `tend_fix_env` | `false` | Allow provider environment provisioning. |
 | `tend_self_update` | `false` | Run the managed-install update check during maintenance. |
+| `session_compress_days` | `90` | Compress a session no file of which changed for this many days into `<id>.tar.gz`. `0` never compresses. |
+| `session_remove_days` | `180` | Remove an archived session this many days after its last use. Must be greater than `session_compress_days`; `0` never removes. |
 
 Booleans accept `true/false`, `yes/no`, or `1/0`. Invalid integers and booleans
 are refused. Configuration JSON includes these five resolved keys.
@@ -240,11 +259,54 @@ inside a slot that has a lock file, stale or not. A slot locked with `lock`
 rather than `claim` gets a one-line summary of the lock and label instead of
 a notice. Releasing the lock deletes the notice.
 
+### Sessions
+
+An agentws session is the folder that holds everything one piece of agent
+work writes down. It is created by the first `claim` or `lock` of an agent
+session, in the farm the agent runs in:
+
+```
+<root>/.agentws/sessions/            mode 0700
+  <YYYYMMDD-slug>/                   the slug is the task part of an explicit
+                                     owner (claude:fix-parser -> fix-parser),
+                                     else the claim reason; -2, -3 on a clash
+    meta                             KEY=VALUE written by agentws: id owner
+                                     title harness created updated status
+                                     summary slots
+    checkpoints/<slot>.checkpoint    see Checkpoints
+    SESSION.md DECISIONS.md reports/ logs/ scratch/ private/   agent-written
+  <id>.tar.gz                        a compressed, unused session
+```
+
+A lock records its session as `session=<id>`. A claim or lock joins an
+existing session, in this order: `AGENTWS_SESSION`; the session that recorded
+this harness session (`AGENTWS_HARNESS_SESSION`, else Claude Code's
+`CLAUDE_CODE_SESSION_ID`, which `--resume` and `--continue` keep and `/clear`
+and forks change); the session of the locked slot holding the current
+directory; with an explicit owner (`AGENTWS_OWNER` or `--owner`), that
+owner's most recent open session. Otherwise it creates one. Maintenance locks
+(`tend`, `recycle` takeovers) and refused or dry-run claims create none.
+
+`claim` adds the session to its notice, `session` and `session_dir` to
+`--json` (and to every slot in `status --json`), and `AGENTWS_SESSION` and
+`AGENTWS_SESSION_DIR` to `--print-env`.
+
+Retention runs on every `tend` pass and on `session prune`: a session with no
+file changed for `session_compress_days` is compressed to `<id>.tar.gz` (the
+archive is verified before the folder is removed); an archive is removed
+`session_remove_days` after the last use. A session named by any lock, live
+or stale, is never touched. `session resume <id>` unpacks an archive.
+
+Sessions are advisory, like checkpoints: no lock, claim, or staleness
+decision reads them.
+
 ### Checkpoints
 
 A checkpoint records where the task in a slot stands, so a resumed or
-replacement session can pick it up. It lives beside the lock, outside the
-checkout, so it is never a tracked file and survives a reboot:
+replacement session can pick it up. It lives in the session the lock names,
+`<session>/checkpoints/<slot>.checkpoint`, outside the checkout, so it is
+never a tracked file and outlives the lock. A lock without a session (taken
+by an older agentws) keeps it beside the lock, in the lock directory:
 
 ```bash
 agentws checkpoint set --phase review --pr https://example.invalid/pr/12 --next "address review"
@@ -267,12 +329,14 @@ agentws checkpoint show 3 --json
   checkpoint `{phase, pr, next, note, branch, owner, updated, age_seconds,
   has_body, body}` or `null`.
 - Writes are atomic renames; the last writer wins.
-- `unlock`, `recycle`, `reap`, `destroy`, and a `doctor` auto-release delete
-  the checkpoint. When a different owner takes over a stale lock, the old
-  checkpoint becomes the previous one (`checkpoint show` prints both; JSON
-  `previous`), one generation deep. The same owner retaking its own lock keeps
-  it. `tend`'s maintenance lock leaves it alone; it is deleted only when tend
-  returns the slot to service and does not put the stale lock back.
+- `unlock`, `recycle`, `reap`, `destroy`, and a `doctor` auto-release release
+  the slot's checkpoint: `checkpoint show` on the slot has none afterwards. A
+  checkpoint in a session stays in that session's `checkpoints/` as its
+  record; one in the lock directory is deleted. When a different owner takes
+  over a stale lock, the old checkpoint becomes the previous one
+  (`checkpoint show` prints both; JSON `previous`), one generation deep; from
+  another session it is copied, so that session keeps its own. The same owner
+  retaking its own lock keeps it. `tend`'s maintenance lock leaves it alone.
 - `<slot>.checkpoint.log` keeps the last 50 `set` and `clear` calls, across
   tasks.
 - `status` shows `phase · PR` in the note column; `status --json` has a

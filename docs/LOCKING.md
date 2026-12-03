@@ -263,9 +263,12 @@ A format change also bumps `AGENTWS_LOCK_FORMAT` in `lib/lock.sh`, keeps
 ## Checkpoints and notices
 
 `agentws checkpoint` writes `<slot>.checkpoint` (with `.checkpoint.md`,
-`.checkpoint.prev`, and `.checkpoint.log`) into the lock directory, beside
-the lock, and `claim` writes the claim notice as `<slot>.notice`. These are
-advisory records for agents and humans. **No liveness, staleness, or
+`.checkpoint.prev`, and `.checkpoint.log`) into the `checkpoints/` folder of
+the session the lock names (`session=`), or, for a lock without one, into the
+lock directory beside the lock. `claim` writes the claim notice as
+`<slot>.notice` in the lock directory, and session metadata lives in
+`<root>/.agentws/sessions/<id>/meta`. These are advisory records for agents
+and humans. **No liveness, staleness, or
 claimability decision reads them.** `lock_owner_alive`,
 `lock_stale_reason`, `lock_is_stale`, `slot_claimable`, `slot_free`, and
 `slot_reap_state` never open them, and their presence, absence, contents, or
@@ -276,8 +279,10 @@ so its problem text stays current; it decides only whether tend re-scans.
 
 They are written by core only, by an atomic rename, never through a symlink,
 and they never change the lock file or its format. Providers never write
-them. Releasing a lock deletes the checkpoint and the notice first, while the
-lock still keeps the next holder out; if removing the lock then fails, the lock
+them. The `session=` line is the one lock field they add; no decision reads
+it. Releasing a lock deletes the notice (and a lock-directory checkpoint)
+first, while the lock still keeps the next holder out; a checkpoint in a
+session stays as that session's record; if removing the lock then fails, the lock
 stays and only the advisory files are gone. A takeover by a different owner
 keeps the old checkpoint as the previous one, after the new lock has been
 written.

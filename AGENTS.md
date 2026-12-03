@@ -40,7 +40,8 @@ cd "$AGENTWS_WS"                             # also exported: AGENTWS_SLOT, WS,
 git checkout -b <branch> origin/<base>
 
 # 3. Work. Commit. Push. Open the PR the way the project says to.
-#    Checkpoint at each milestone, from inside the slot, so a resumed or
+#    Write every artifact of the task in your session folder (see "Session
+#    artifacts"), and checkpoint at each milestone so a resumed or
 #    replacement session knows where the task stands:
 agentws checkpoint set --phase '<phase>' --pr '<url>' --next '<next step>'
 agentws checkpoint show                      # on resume; also prints what the
@@ -62,6 +63,48 @@ you already own instead of unlocking and relocking:
 export AGENTWS_PID=$$                        # the new long-lived shell
 agentws lock --takeover "$AGENTWS_SLOT"      # same owner only; keeps the reason
 ```
+
+## Session artifacts
+
+The first claim (or lock) of an agent session creates an **agentws session**:
+a folder beside the farm, `<root>/.agentws/sessions/<YYYYMMDD-slug>/`, that
+owns everything the work writes down. Later claims from the same session join
+it: a Claude Code session is recognised by `CLAUDE_CODE_SESSION_ID`, other
+harnesses can set `AGENTWS_HARNESS_SESSION`, and `AGENTWS_SESSION=<id>` names
+one outright. A worker inside a claimed slot belongs to the session of the
+slot's lock. `claim` prints the folder in its notice, returns it as
+`session_dir` in `--json`, and exports `AGENTWS_SESSION_DIR` with
+`--print-env`; `agentws session path` prints it any time.
+
+```
+<root>/.agentws/sessions/<id>/
+  SESSION.md        the resume point: goal, done, in flight, blockers, next.
+                    Current state only; keep it short and overwrite it.
+  DECISIONS.md      append-only decisions, each with an id you can cite
+  reports/          deliverables (REPORT.md for the final one)
+  logs/  scratch/   raw output and throwaway files; never paste them elsewhere
+  private/          PII and data exports; never quoted, shared, or published
+  checkpoints/      per-slot checkpoints, written by `agentws checkpoint`
+  meta              written by agentws; do not edit
+```
+
+- Never write artifacts in a slot checkout (it is a repository; a stray
+  `SESSION.md` there is someone else's tracked file) or in the farm root.
+- Fixed names, no version suffixes: overwrite `SESSION.md`, do not create
+  `SESSION-v2.md` or `REPORT.DRAFT.md`. Never move or rename a session.
+- One writer per file: an orchestrator owns the session files; a worker
+  writes under `logs/<task>/` or `reports/<task>.md` and its checkpoint.
+- Look before you start: `agentws session list` shows open sessions;
+  `agentws session resume <id>` continues one from a new agent session.
+- On resume read `SESSION.md`, then `DECISIONS.md` and `checkpoints/`, then
+  verify the real state (git, PRs, `agentws status`) before acting.
+- Reference another session's file as `sessions/<id>/<file>`.
+- Finish with `agentws session close --summary '<one line>'`.
+- Retention: a session nobody used for `session_compress_days` (90) is
+  compressed to `<id>.tar.gz`; `session_remove_days` (180) after its last
+  use it is removed. `tend` does this; `agentws session prune` does it now.
+  A session named by any lock is never touched. Anything that must outlive
+  that belongs in the repository or the project's own docs.
 
 ## Refusals are final
 
@@ -121,8 +164,11 @@ for Codex, Copilot, Cursor, and Gemini. Every path runs the same CLI.
 
 For Claude Code it also installs two hooks in `~/.claude/settings.json`:
 
-- SessionStart, `agentws hook session-start`: the farm table, or, inside a
-  locked slot, that slot's claim notice and checkpoint.
+- SessionStart, `agentws hook session-start`: the farm table and the open
+  sessions, or the bound session's folder and rules; inside a locked slot,
+  that slot's claim notice and checkpoint. A bound session is exported to
+  later Bash commands as `AGENTWS_SESSION` and `AGENTWS_SESSION_DIR` through
+  `CLAUDE_ENV_FILE`.
 - PreToolUse, `agentws hook pre-tool-use`, for a session whose directory is
   inside a slot. It denies `Write`, `Edit`, `MultiEdit`, and `NotebookEdit`
   to a path in another slot or in the reference slot, and a Bash command (or
@@ -130,7 +176,10 @@ For Claude Code it also installs two hooks in `~/.claude/settings.json`:
   `git checkout <default-branch>`, or is `git reset --hard` with any
   arguments. A session outside every slot, such as an orchestrator at the
   farm root, is not guarded. With no farm or no `jq` it allows silently. It
-  also fires under `--dangerously-skip-permissions`.
+  also fires under `--dangerously-skip-permissions`. For every session, a
+  `Write` of what looks like a session artifact into the farm root or a slot
+  root gets a note pointing at the session folder. A note decides nothing: the
+  write goes through your normal permission settings.
 
 ## Updates
 

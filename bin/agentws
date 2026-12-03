@@ -24,6 +24,14 @@
 #                                  --next, --note, --body-file); slot defaults
 #                                  to the one holding the current directory
 #   agentws checkpoint show|clear [slot]
+#   agentws session [show] [id]    the session this agent works in: its artifact
+#                                  dir under <root>/.agentws/sessions, created
+#                                  by the first claim or lock of an agent session
+#   agentws session list [--all]   open sessions (--all: closed and archived too)
+#   agentws session path|env [id]  its directory, or export lines for a shell
+#   agentws session resume <id>    continue an earlier session from a new one
+#   agentws session close [id]     mark it finished (--summary TEXT)
+#   agentws session prune          compress unused sessions, remove old archives
 #   agentws sync [slot...]         fetch + prune; park the reference slot at origin/<default>.
 #                                  Never moves a work slot (refresh advances idle ones)
 #   agentws prune [slot...]        delete merged local branches, after listing them
@@ -145,6 +153,8 @@ CP_BODY_FILE=""
 . "$AGENTWS_LIB_DIR/slots.sh"
 # shellcheck source=../lib/checkpoint.sh
 . "$AGENTWS_LIB_DIR/checkpoint.sh"
+# shellcheck source=../lib/session.sh
+. "$AGENTWS_LIB_DIR/session.sh"
 # shellcheck source=../lib/envelope.sh
 . "$AGENTWS_LIB_DIR/envelope.sh"
 # shellcheck source=../lib/commands.sh
@@ -161,6 +171,9 @@ CP_BODY_FILE=""
 . "$AGENTWS_LIB_DIR/tend.sh"
 
 OWNER="${AGENTWS_OWNER:-${WSCTL_OWNER:-${USER}@$(hostname -s 2>/dev/null || echo host):$$}}"
+# An owner someone chose (not the user@host:pid default) names its session.
+OWNER_EXPLICIT=0
+[ -z "${AGENTWS_OWNER:-${WSCTL_OWNER:-}}" ] || OWNER_EXPLICIT=1
 TTL_OVERRIDE="${AGENTWS_TTL:-${WSCTL_TTL:-}}"
 
 usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$AGENTWS_SELF"; }
@@ -178,7 +191,8 @@ while [ $# -gt 0 ]; do
     --with-env)   WITH_ENV=1; shift ;;
     --fix-env)    FIX_ENV=1; shift ;;
     --clean-untracked) CLEAN_UNTRACKED=1; shift ;;
-    --owner|--session) [ $# -ge 2 ] || die "$1 needs a value"; OWNER="$2"; shift 2 ;;
+    --owner|--session) [ $# -ge 2 ] || die "$1 needs a value"; OWNER="$2"; OWNER_EXPLICIT=1; shift 2 ;;
+    --summary)    [ $# -ge 2 ] || die "--summary needs a value"; SESSION_SUMMARY="$2"; SESSION_SUMMARY_SET=1; shift 2 ;;
     --ttl)        [ $# -ge 2 ] || die "--ttl needs a value"; TTL_OVERRIDE="$2"; shift 2 ;;
     --task-id)    [ $# -ge 2 ] || die "--task-id needs a value"; CLAIM_TASK_ID="$2"; shift 2 ;;
     --branch)     [ $# -ge 2 ] || die "--branch needs a value"; CLAIM_BRANCH="$2"; shift 2 ;;
@@ -212,6 +226,7 @@ opts_check() { # opts_check <command>
     update)     allowed="--check --skip --auto --notify" ;;
     setup)      allowed="--check --remove --refresh" ;;
     submodules) allowed="--push --base" ;;
+    session)    allowed="--all" ;;
     tend)       allowed="--check --install --uninstall --status --refresh --no-refresh --reap --no-reap --no-fix-env --self-update --no-self-update" ;;
     *)          allowed="" ;;
   esac
@@ -222,6 +237,7 @@ opts_check() { # opts_check <command>
   set +f
   [ -z "$CLAIM_SLOT" ] || [ "$1" = claim ] || opts_refuse "$1" "--slot applies only to claim"
   [ "$TAKEOVER" -eq 0 ] || [ "$1" = lock ] || opts_refuse "$1" "--takeover applies only to lock"
+  [ "${SESSION_SUMMARY_SET:-0}" -eq 0 ] || [ "$1" = session ] || opts_refuse "$1" "--summary applies only to session close"
   [ "$CP_GIVEN" -eq 0 ] || [ "$1" = checkpoint ] || \
     opts_refuse "$1" "--phase, --pr, --next, --note and --body-file apply only to checkpoint set"
 }
@@ -257,7 +273,7 @@ esac
 # Provider commands parse their own options; core ones are checked before the
 # config is read, so a bad flag is reported even when the config is missing.
 case "${1:-status}" in
-  status|free|claim|sync|prune|refresh|recycle|done|reap|create|destroy|doctor|tend|submodules|locks|config|lock|unlock|checkpoint|help)
+  status|free|claim|sync|prune|refresh|recycle|done|reap|create|destroy|doctor|tend|submodules|locks|config|lock|unlock|checkpoint|session|help)
     opts_check "${1:-status}" ;;
 esac
 
@@ -274,7 +290,7 @@ CMD="${1:-status}"; shift || true
 case "$CMD" in
   status)   envelope_run status  cmd_status  "$@" ;;
   free)     envelope_run free    cmd_free    "$@" ;;
-  claim)    envelope_run claim   cmd_claim   "$@" ;;
+  claim)    SESSION_BIND=1 envelope_run claim cmd_claim "$@" ;;
   sync)     envelope_run sync    cmd_sync    "$@" ;;
   prune)    envelope_run prune   cmd_prune   "$@" ;;
   refresh)  envelope_run refresh cmd_refresh "$@" ;;
@@ -288,8 +304,10 @@ case "$CMD" in
   submodules) envelope_run submodules cmd_submodules "$@" ;;
   locks)    envelope_run locks   cmd_locks   "$@" ;;
   checkpoint) envelope_run checkpoint cmd_checkpoint "$@" ;;
+  session)  envelope_run session cmd_session "$@" ;;
   config)   envelope_run config  cmd_config  "$@" ;;
   lock)
+    SESSION_BIND=1
     if [ "$JSON" -eq 1 ]; then envelope_run lock cmd_lock_json "$@"
     else cmd_lock "$@"; fi ;;
   unlock)

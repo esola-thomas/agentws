@@ -8,6 +8,28 @@ All notable changes to this project are recorded here. Format follows
 
 ### Added
 
+- Sessions: the first `claim` or `lock` of an agent session creates
+  `<root>/.agentws/sessions/<YYYYMMDD-slug>/`, the folder for everything that
+  work writes down (`SESSION.md`, `DECISIONS.md`, `reports/`, `logs/`,
+  `scratch/`, `private/`). Later claims of the same agent session join it
+  (`AGENTWS_SESSION`, the harness session id from `CLAUDE_CODE_SESSION_ID` or
+  `AGENTWS_HARNESS_SESSION`, the slot holding the current directory, or the
+  explicit owner's open session). Locks record `session=<id>`; `claim` prints
+  the folder in its notice and returns `session`/`session_dir` in `--json`
+  and `status --json`, and `--print-env` exports `AGENTWS_SESSION` and
+  `AGENTWS_SESSION_DIR`.
+- `session [show|path|env|list|resume|close|prune]`.
+- Retention: `session_compress_days` (90) compresses an unused session to
+  `<id>.tar.gz`, `session_remove_days` (180) removes it; `tend` applies it on
+  every pass and reports it as `sessions` in its JSON. A session named by any
+  lock is never touched.
+- `hook session-start` shows the bound session's folder and rules or the open
+  sessions, and exports the bound session through `CLAUDE_ENV_FILE`.
+- `hook pre-tool-use` adds a note (never a decision) to a `Write` of a
+  session-style artifact into the farm root or a slot root, for every
+  session, pointing at the session folder.
+- AGENTS.md, the skill, and the MCP instructions describe the session layout
+  and the artifact rules.
 - Update notice. A managed install caches the newest release (one
   `git ls-remote` a day, 3-second timeout, silent offline) and
   `agentws hook session-start` tells the agent when a newer one exists, asking
@@ -24,6 +46,11 @@ All notable changes to this project are recorded here. Format follows
 
 ### Changed
 
+- Checkpoints live in the lock's session (`<session>/checkpoints/`) and
+  outlive the lock: release leaves them as the session's record instead of
+  deleting them. A lock without a session keeps the old lock-directory
+  behaviour, and a same-owner takeover moves that checkpoint into the new
+  session. A takeover from another session copies its checkpoint as `.prev`.
 - The once-a-day background job only checks for a release; it no longer
   installs it. Updating needs the user's approval (`agentws update`) or their
   opt-in to `update_policy=auto`.

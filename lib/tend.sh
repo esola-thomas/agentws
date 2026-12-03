@@ -379,10 +379,20 @@ $s:$TEND_HEALTH:$br:$probe:$env:$(git -C "$d" rev-parse HEAD 2>/dev/null):$(lock
   if [ "$check" -eq 0 ] && [ "$AGENTWS_TEND_SELF_UPDATE" -eq 1 ]; then
     cmd_update --check >&2 || _tend_problem "managed-install update check failed"
   fi
+  # Session retention: compress unused sessions, remove old archives. Under
+  # --check it only reports what it would do.
+  local sess_out="" sess_line sess_json=()
+  sess_out="$(DRY="$check" session_prune 2>&1)" || true
+  while IFS= read -r sess_line; do
+    [ -z "$sess_line" ] || sess_json+=("$(jstr "$(printf '%s' "$sess_line" | sed 's/^ *//')")")
+  done <<EOF2
+$sess_out
+EOF2
   end="$(date +%s)"
-  payload="$(printf '{"last_run":%s,"duration_ms":%s,"fetch":%s,"slots":[%s],"problems":[%s],"problem_count":%s,"exit_code":%s}' \
+  payload="$(printf '{"last_run":%s,"duration_ms":%s,"fetch":%s,"slots":[%s],"sessions":[%s],"problems":[%s],"problem_count":%s,"exit_code":%s}' \
     "$end" "$(( $(_tend_milliseconds) - start_ms ))" "$(jstr "$fetch")" \
     "$(jjoin "${TEND_RECORDS[@]+"${TEND_RECORDS[@]}"}")" \
+    "$(jjoin "${sess_json[@]+"${sess_json[@]}"}")" \
     "$(jjoin "${TEND_PROBLEMS[@]+"${TEND_PROBLEMS[@]}"}")" "${#TEND_PROBLEMS[@]}" "$TEND_RC")"
   if [ "$check" -eq 0 ]; then
     _tend_write "$state" "$payload" || return 1
@@ -393,6 +403,7 @@ $s:$TEND_HEALTH:$br:$probe:$env:$(git -C "$d" rev-parse HEAD 2>/dev/null):$(lock
   if [ "${JSON:-0}" -eq 1 ]; then printf '%s' "$payload"
   else
     say "tend: fetch $fetch, ${#TEND_PROBLEMS[@]} problems"
+    [ -z "$sess_out" ] || say "$sess_out"
     for temp in "${TEND_PROBLEMS[@]+"${TEND_PROBLEMS[@]}"}"; do say "$temp"; done
   fi
   return "$TEND_RC"
