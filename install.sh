@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/esola-thomas/agentws/main/install.sh | bash
 #
 # Piped, it clones agentws into ~/.local/share/agentws (a managed install that
-# updates itself daily). Run from a checkout, it links that checkout instead
+# checks for releases daily and updates with your approval). Run from a checkout, it links that checkout instead
 # (a dev install that never updates itself).
 #
 # Options:

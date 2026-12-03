@@ -46,7 +46,8 @@ sessions inside a slot. Those come from the CLI, not from this plugin.
 - **Fetches.** The skills do not fetch or install the CLI. If it is missing,
   the `init` skill points you to the project README; installation is left to
   you. Once installed, the CLI checks `github.com/esola-thomas/agentws` for a
-  new release at most once a day; `AGENTWS_NO_AUTO_UPDATE=1` turns that off.
+  new release at most once a day and only installs it when you approve;
+  `agentws update --notify off` or `AGENTWS_NO_AUTO_UPDATE=1` turns that off.
 - **Sends.** The plugin itself sends nothing. When you use its skills, local
   `agentws` commands may check GitHub for updates, and Git commands use the
   remotes configured for your repository. Git handles authentication through

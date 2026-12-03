@@ -8,7 +8,7 @@
 | `hook session-start\|pre-tool-use` | Claude Code hooks, installed by `setup`. See Hooks. |
 | `setup [harness...]` | Wire AI tools to this install. For Claude Code this includes the SessionStart and PreToolUse hooks. `--check`, `--remove`. Harnesses: `claude codex copilot cursor gemini all`. With no names, every tool whose command is on PATH (Cursor: `cursor`, `cursor-agent`, or a `~/.cursor` dir). An existing `AGENTWS_OWNER_PREFIX` on the agentws MCP entry is kept. `--check` shows `mcp:stale` for an entry that needs `agentws setup` again. |
 | `use [config]` | Make a farm the default, so agents find it from any directory. |
-| `update` | Update a managed install now. `--check` only reports. |
+| `update` | Update a managed install now. `--check` looks up the newest release and reports installed, latest, policy, and skip; `--skip V` ignores release V; `--notify on\|off` and `--auto on\|off` set the update policy (see [Updates](#updates)). |
 | `version` | Installed version. |
 | `status` | Every slot: branch, dirty, lock, claimable, environment. |
 | `free` | Idle slots. |
@@ -144,7 +144,9 @@ the farm.
 
 Booleans accept `true/false`, `yes/no`, or `1/0`. Invalid integers and booleans
 are refused. Configuration JSON includes these five resolved keys.
-Background auto-updates are suppressed for `tend` and commands using `--check`.
+Background release checks are suppressed for `tend` and commands using `--check`;
+with `update_policy=auto`, a `tend` run that is not `--check` applies a newer
+release (see [Updates](#updates)).
 
 For one run, `--refresh` / `--no-refresh`, `--reap` / `--no-reap`,
 `--fix-env` / `--no-fix-env`, and `--self-update` / `--no-self-update`
@@ -444,20 +446,59 @@ fails, so `pushed` and `pr_url` are never lost. `AGENTWS_GH` names a different
 ## Updates
 
 `install.sh` run through `curl | bash` clones into `~/.local/share/agentws` and
-marks it managed. A managed install checks for a new version at most once a day,
-in a detached background process, and only fast-forwards: the target must
-descend from the current commit, so it never downgrades. Files are replaced
-under running processes safely, because git writes new inodes.
+marks it managed. A managed install looks up the newest release at most once a
+day, in a detached background process started by any command: `git ls-remote`
+of the `v*` tags on `origin` (the `main` channel reads `VERSION` on
+`origin/main`), bounded by a 3-second timeout. Offline is silent. The result
+is cached; nothing is installed unless the user asked for it.
+
+The update policy is the user's, in `${XDG_CONFIG_HOME:-~/.config}/agentws/settings`
+(`KEY=VALUE`, replaced atomically):
+
+| Key | Values |
+|---|---|
+| `update_policy` | `ask` (default): notify. `auto`: a scheduled `tend` applies new releases. `off`: no background checks, no notices. |
+| `update_skip` | A version the user chose to ignore. A newer release is offered again. |
+
+| Command | Effect |
+|---|---|
+| `agentws update` | Update now: fast-forward only (the target must descend from the current commit), so it never downgrades. |
+| `agentws update --check [--json]` | Look up now and print `installed`, `latest`, `available`, `channel`, `managed`, `policy`, `skip`, `checked_at`, `online`. |
+| `agentws update --skip V` | Set `update_skip=V`. |
+| `agentws update --notify off\|on` | Set `update_policy` to `off` or `ask`. |
+| `agentws update --auto on\|off` | Set `update_policy` to `auto` or `ask`. `on` asks for confirmation on a terminal and is refused (exit 2) without one, and always under `--json`, unless `--yes` is given. Agents pass `--yes` only after the user approved in conversation. |
+
+With policy `ask`, `agentws hook session-start` appends, for a newer release
+that is not skipped:
+
+```
+agentws 0.0.8 is available (installed 0.0.6). Ask the user before acting: update now (`agentws update`), skip this version (`agentws update --skip 0.0.8`), or opt in to automatic updates (`agentws update --auto on`). Never choose for the user.
+```
+
+The same line is `update_notice` in `status --json` (and MCP
+`workspace_status`), `null` when there is nothing to say. With policy `auto`
+the hook never updates: every `agentws tend` run that is not `--check` applies
+a cached newer release (refreshing a cache older than the interval first), and
+the hook says `agentws auto-updated to X.` for a day afterwards, `auto-update to
+X pending` while a tend schedule exists, that no tend schedule runs it when
+none is installed for the farm, or that it failed (not retried within the
+interval). Files are replaced under running processes safely, because git
+writes new inodes.
 
 | Variable | Effect |
 |---|---|
-| `AGENTWS_NO_AUTO_UPDATE=1` | No background checks |
+| `AGENTWS_NO_AUTO_UPDATE=1` | No background release checks |
 | `AGENTWS_UPDATE_CHANNEL` | `stable` (newest `v*` tag, default) or `main` |
 | `AGENTWS_UPDATE_INTERVAL_HOURS` | Check interval, default 24 |
+| `AGENTWS_UPDATE_TIMEOUT` | Seconds a release lookup may take, default 3 |
+| `AGENTWS_UPDATE_REMOTE` | Remote or URL to look up, default `origin` |
 
-A checkout you cloned and ran `./install.sh` from is a dev install: it is linked
-as is and never updated automatically. The background log is
-`~/.local/state/agentws/update.log`.
+State lives in `${XDG_STATE_HOME:-~/.local/state}/agentws/`: `update-check`
+(`checked_at`, `channel`, `latest`), `auto-update` (`version`, `result`, `at`),
+`last-check` (background attempt stamp), and `update.log` (what updates said).
+A checkout you cloned and ran `./install.sh` from is a dev install: it is
+linked as is, gets no notices, and is never updated by agentws;
+`update --check` still reports.
 
 Processes from different versions can share one lock directory. A lock written
 in a lock format the reading process does not support is treated as held and

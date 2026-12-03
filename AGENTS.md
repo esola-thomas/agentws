@@ -180,3 +180,15 @@ For Claude Code it also installs two hooks in `~/.claude/settings.json`:
   `Write` of what looks like a session artifact into the farm root or a slot
   root gets a note pointing at the session folder. A note decides nothing: the
   write goes through your normal permission settings.
+
+## Updates
+
+The session-start hook (and `data.update_notice` in `status --json` and MCP
+`workspace_status`) may say a newer agentws is available. Relay it to the
+user and ask what they want: update now (`agentws update`), skip that version
+(`agentws update --skip <version>`), or opt in to automatic updates
+(`agentws update --auto on`). Never update, skip, or opt in on your own: each
+needs the user's explicit approval in the conversation. `--auto on` refuses
+without a terminal prompt; pass `--yes` only after the user said yes to
+automatic updates. A notice that an automatic update happened or is pending
+is information to pass on, not an action for you.

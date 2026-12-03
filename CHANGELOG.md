@@ -30,6 +30,19 @@ All notable changes to this project are recorded here. Format follows
   session, pointing at the session folder.
 - AGENTS.md, the skill, and the MCP instructions describe the session layout
   and the artifact rules.
+- Update notice. A managed install caches the newest release (one
+  `git ls-remote` a day, 3-second timeout, silent offline) and
+  `agentws hook session-start` tells the agent when a newer one exists, asking
+  it to put the choice to the user: update, skip that version, or opt in to
+  automatic updates. The same line is `update_notice` in `status --json` and
+  MCP `workspace_status`.
+- User settings file `${XDG_CONFIG_HOME:-~/.config}/agentws/settings` with
+  `update_policy` (`ask` default, `auto`, `off`) and `update_skip`, set by
+  `agentws update --skip V`, `--notify on|off`, and `--auto on|off`. `--auto on`
+  needs a terminal confirmation or `--yes`, which agents pass only after the
+  user approved.
+- `update_policy=auto`: `agentws tend` (not `--check`) applies a cached newer
+  release; the hook reports it as done, pending, failed, or not scheduled.
 
 ### Changed
 
@@ -38,6 +51,13 @@ All notable changes to this project are recorded here. Format follows
   deleting them. A lock without a session keeps the old lock-directory
   behaviour, and a same-owner takeover moves that checkpoint into the new
   session. A takeover from another session copies its checkpoint as `.prev`.
+- The once-a-day background job only checks for a release; it no longer
+  installs it. Updating needs the user's approval (`agentws update`) or their
+  opt-in to `update_policy=auto`.
+- `agentws update --check` reports installed, latest, policy, and skip
+  (`--json`: `installed`, `latest`, `available`, `channel`, `managed`,
+  `policy`, `skip`, `checked_at`, `online`) from a tag lookup instead of a
+  full fetch, and works in a development checkout.
 
 ## [0.0.8] - 2026-11-17
 

@@ -122,6 +122,14 @@ command fails and keeps the lock rather than handing on a dirty slot.
 - Lock liveness follows `AGENTWS_PID`. A subprocess you start does not own the
   lock; the shell you exported it from does.
 
+## Updates
+
+If the session-start hook or `status --json` (`update_notice`) says a newer
+agentws is available, tell the user and ask: update (`agentws update`), skip
+that version (`agentws update --skip <version>`), or opt in to automatic
+updates (`agentws update --auto on`, which needs `--yes` from an agent: pass it
+only after the user approved). Never update, skip, or opt in on your own.
+
 ## Never
 
 `git worktree remove` / `rm -rf` / `reset --hard` on a slot · `git checkout
