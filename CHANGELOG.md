@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. Format follows
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-03
+
+0.0.7 and 0.0.8 were never tagged, so this is the first release since 0.0.6
+that `agentws update` installs. It includes their changes, listed under
+0.0.8 and 0.0.7 in CHANGELOG.md.
+
 ### Added
 
 - Sessions: the first `claim` or `lock` of an agent session creates
