@@ -449,8 +449,10 @@ json_lock_obj() { # json_lock_obj <slot> -> object or null
 
 # The single per-slot object. wsctl:463.
 json_slot_obj() { # json_slot_obj <slot>
-  local s="$1" d role br dirty dirty_state env env_epoch hint up ab ahead behind warns orphan
+  local s="$1" d role br dirty dirty_state env env_epoch hint up ab ahead behind warns orphan sid
   d="$(provider_slot_path "$s")"
+  sid="$(lock_read "$s" session 2>/dev/null || true)"
+  session_exists "$sid" || sid=""
   orphan="$(slot_orphan_reason "$s" || true)"
   role="$(slot_role "$s")"
   br="$(slot_branch "$s")"
@@ -474,7 +476,7 @@ json_slot_obj() { # json_slot_obj <slot>
   [ "$dirty_state" = "broken" ] && warns="$(jjoin "$warns" '"git_state_unreadable"')"
   [ "$env" != "ready" ] && warns="$(jjoin "$warns" '"environment_not_ready"')"
 
-  printf '{"slot":%s,"name":%s,"label":%s,"path":%s,"role":%s,"exists":%s,"branch":%s,"dirty":%s,"dirty_state":%s,"env":%s,"env_setup_epoch":%s,"bootstrap_hint":%s,"ahead":%s,"behind":%s,"upstream":%s,"upstream_ref":%s,"free":%s,"claimable":%s,"lock":%s,"orphaned":%s,"orphan_reason":%s,"checkpoint":%s,"warnings":[%s]}' \
+  printf '{"slot":%s,"name":%s,"label":%s,"path":%s,"role":%s,"exists":%s,"branch":%s,"dirty":%s,"dirty_state":%s,"env":%s,"env_setup_epoch":%s,"bootstrap_hint":%s,"ahead":%s,"behind":%s,"upstream":%s,"upstream_ref":%s,"free":%s,"claimable":%s,"lock":%s,"orphaned":%s,"orphan_reason":%s,"session":%s,"session_dir":%s,"checkpoint":%s,"warnings":[%s]}' \
     "$(jstr "$s")" "$(jstr "$(slot_name "$s")")" "$(jstr "$(slot_label "$s")")" "$(jstr "$d")" "$(jstr "$role")" \
     "$(jbool "$(provider_slot_exists "$s" && echo 1 || echo 0)")" \
     "$(jstr "$br")" "$(jnum "$dirty")" "$(jstr "$dirty_state")" "$(jstr "$env")" \
@@ -486,5 +488,7 @@ json_slot_obj() { # json_slot_obj <slot>
     "$(jbool "$(slot_claimable "$s" && echo 1 || echo 0)")" \
     "$(json_lock_obj "$s")" "$(jbool "$(if [ -n "$orphan" ]; then echo 1; else echo 0; fi)")" \
     "$(if [ -n "$orphan" ]; then jstr "$orphan"; else printf 'null'; fi)" \
+    "$(if [ -n "$sid" ]; then jstr "$sid"; else printf 'null'; fi)" \
+    "$(if [ -n "$sid" ]; then jstr "$(session_dir "$sid")"; else printf 'null'; fi)" \
     "$(json_checkpoint_obj "$s")" "$warns"
 }

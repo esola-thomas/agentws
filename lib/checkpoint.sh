@@ -3,20 +3,40 @@
 # Advisory data only. No liveness, staleness, or claimability decision reads
 # any file written here; see docs/LOCKING.md, "Checkpoints and notices".
 #
-# Files, all in the lock dir and written by core only:
+# Files, written by core only. The checkpoint files live in the session the
+# lock names (<session>/checkpoints/), so they outlive the lock; a lock with no
+# session (taken before sessions existed) keeps them in the lock dir:
 #   <slot>.checkpoint       KEY=VALUE: phase pr next note branch owner updated
 #   <slot>.checkpoint.md    optional free-text body
 #   <slot>.checkpoint.prev  (and .prev.md) the last checkpoint a different
 #                           owner left behind when its stale lock was taken over
 #   <slot>.checkpoint.log   the last CHECKPOINT_LOG_LINES set/clear calls
-#   <slot>.notice           the claim notice for the agent working in the slot
+#   <slot>.notice           the claim notice for the agent working in the slot,
+#                           always in the lock dir: it belongs to the lock
 
 CHECKPOINT_FIELDS="phase pr next note"
 CHECKPOINT_LOG_LINES=50
 CHECKPOINT_BODY_MAX=65536
 
-checkpoint_path() { # checkpoint_path <slot> [suffix] -> <lock_dir>/<slot>.checkpoint<suffix>
+checkpoint_path() { # checkpoint_path <slot> [suffix] -> the checkpoint file of the lock on <slot>
+  local sid
+  sid="$(lock_read "$1" session 2>/dev/null || true)"
+  if [ -n "$sid" ] && session_exists "$sid"; then
+    printf '%s/checkpoints/%s.checkpoint%s' "$(session_dir "$sid")" "$1" "${2-}"
+  else
+    _checkpoint_legacy_path "$1" "${2-}"
+  fi
+}
+
+_checkpoint_legacy_path() { # _checkpoint_legacy_path <slot> [suffix]
   printf '%s/%s.checkpoint%s' "$AGENTWS_LOCK_DIR" "$1" "${2-}"
+}
+
+# True when the lock on <slot> keeps its checkpoint in a session.
+checkpoint_in_session() { # checkpoint_in_session <slot>
+  local sid
+  sid="$(lock_read "$1" session 2>/dev/null || true)"
+  [ -n "$sid" ] && session_exists "$sid"
 }
 
 # A symlink is never read: these files are ours, and a link means someone else
@@ -41,7 +61,7 @@ _cp_clear_dest() { # _cp_clear_dest <dest>
 _cp_install() { # _cp_install <dest> <producer-cmd...>
   local dest="$1" tmp; shift
   _cp_clear_dest "$dest" || return 1
-  tmp="$(mktemp "$AGENTWS_LOCK_DIR/.cp.XXXXXX")" || return 1
+  tmp="$(mktemp "$(dirname "$dest")/.cp.XXXXXX")" || return 1
   if "$@" > "$tmp" && mv -f "$tmp" "$dest"; then return 0; fi
   rm -f "$tmp"
   return 1
@@ -58,13 +78,15 @@ checkpoint_log() { # checkpoint_log <slot> <line>
   _cp_install "$(checkpoint_path "$1" .log)" _cp_log_lines "$1" "$2"
 }
 
-# Remove the current task's checkpoint, body, previous generation, and claim
-# notice. Called when a lock is released. CHECKPOINT_HOLD=1 (tend's maintenance
-# lock) leaves them for the stale lock tend puts back.
+# Called when a lock is released. The claim notice goes with the lock. A
+# checkpoint kept in a session stays there as that session's record; one in
+# the lock dir (a lock without a session) is removed with its body and previous
+# generation. CHECKPOINT_HOLD=1 (tend's maintenance lock) leaves everything for
+# the stale lock tend puts back.
 checkpoint_drop() { # checkpoint_drop <slot>
   [ "${CHECKPOINT_HOLD:-0}" -eq 1 ] && return 0
   [ "${DRY:-0}" -eq 1 ] && return 0
-  _cp_remove "$1"
+  checkpoint_in_session "$1" || _cp_remove "$1"
   rm -f "$AGENTWS_LOCK_DIR/$1.notice" 2>/dev/null
   return 0
 }
@@ -76,15 +98,41 @@ _cp_remove() { # _cp_remove <slot>: checkpoint, body, and previous generation
 
 # A new lock was just written. A checkpoint some other owner left becomes the
 # previous generation, so the new holder can read where the old task stopped.
-# The same owner taking its own stale lock back keeps everything.
-checkpoint_on_acquire() { # checkpoint_on_acquire <slot> <previous-lock-owner>
-  local s="$1" prev="${2-}" cp
+# The same owner taking its own stale lock back keeps everything. When the old
+# lock kept its checkpoint in another session, it is copied, not moved: that
+# session keeps its own record.
+checkpoint_on_acquire() { # checkpoint_on_acquire <slot> <previous-lock-owner> [previous-session]
+  local s="$1" prev="${2-}" psid="${3-}" cp src legacy
   [ "${CHECKPOINT_HOLD:-0}" -eq 1 ] && return 0
   [ "${DRY:-0}" -eq 1 ] && return 0
-  [ -n "$prev" ] && [ "$prev" = "$OWNER" ] && return 0
-  rm -f "$AGENTWS_LOCK_DIR/$s.notice" 2>/dev/null
-  checkpoint_exists "$s" || return 0
   cp="$(checkpoint_path "$s")"
+  legacy="$(_checkpoint_legacy_path "$s")"
+  if [ -n "$prev" ] && [ "$prev" = "$OWNER" ]; then
+    # Same owner: keep everything. A checkpoint its old lock kept in the lock
+    # dir moves into the session the new lock names, as the current one.
+    if [ "$cp" != "$legacy" ] && _cp_regular "$legacy" && [ ! -e "$cp" ]; then
+      _cp_install "$cp" cat "$legacy" && rm -f "$legacy"
+      if _cp_regular "$legacy.md"; then _cp_install "$cp.md" cat "$legacy.md" && rm -f "$legacy.md"; fi
+    fi
+    return 0
+  fi
+  rm -f "$AGENTWS_LOCK_DIR/$s.notice" 2>/dev/null
+  if [ -n "$psid" ] && session_exists "$psid"; then
+    src="$(session_dir "$psid")/checkpoints/$s.checkpoint"
+  else
+    src="$legacy"
+  fi
+  if [ "$src" != "$cp" ]; then
+    _cp_regular "$src" || return 0
+    [ "$(_cp_read "$src" owner)" = "$OWNER" ] && return 0
+    rm -f "$cp.prev" "$cp.prev.md"
+    _cp_install "$cp.prev" cat "$src" || return 0
+    if _cp_regular "$src.md"; then _cp_install "$cp.prev.md" cat "$src.md" || true; fi
+    # A lock-dir checkpoint belongs to no session: it moves.
+    [ "$src" != "$legacy" ] || rm -f "$src" "$src.md"
+    return 0
+  fi
+  checkpoint_exists "$s" || return 0
   [ "$(_cp_read "$cp" owner)" = "$OWNER" ] && return 0
   rm -f "$cp.prev.md"
   _cp_clear_dest "$cp.prev.md" && { [ ! -e "$cp.md" ] || mv -f "$cp.md" "$cp.prev.md"; }
@@ -198,6 +246,7 @@ _checkpoint_set() { # _checkpoint_set <slot>
     return 2
   fi
   [ "${DRY:-0}" -eq 1 ] && { sayf '  [dry-run] would checkpoint %s\n' "$(slot_name "$s")"; return 0; }
+  [ -d "$(dirname "$f")" ] || mkdir -p "$(dirname "$f")" || { printf 'could not create %s\n' "$(dirname "$f")" >&2; return 1; }
   _cp_install "$f" _checkpoint_record "$s" || { printf 'could not write %s\n' "$f" >&2; return 1; }
   if [ -n "${CP_BODY_FILE:-}" ]; then
     _cp_install "$f.md" head -c "$CHECKPOINT_BODY_MAX" "$CP_BODY_FILE" \
@@ -284,6 +333,15 @@ claim_notice() { # claim_notice <slot> <env-lines> <provider-lines>
   fi
   [ -z "$3" ] || printf '%s\n' "$3"
   printf 'Checkpoint with: agentws checkpoint set --phase ... --pr ... --next ...\n'
+  _notice_session_lines "$s"
+}
+
+_notice_session_lines() { # _notice_session_lines <slot>: the session of the lock, if any
+  local sid
+  sid="$(lock_read "$1" session 2>/dev/null || true)"
+  [ -n "$sid" ] && session_exists "$sid" || return 0
+  printf 'agentws session: %s\n' "$sid"
+  session_rules "$(session_dir "$sid")"
 }
 
 # `export K=V` lines as a JSON object. A value in sq-style single quotes or in
@@ -320,6 +378,7 @@ slot_context() {
   else
     printf 'agentws: you are in slot %s (%s), locked by %s for "%s". Label shared resources with %s.\n' \
       "$s" "$(slot_name "$s")" "$(lock_read "$s" owner)" "$(lock_read "$s" reason)" "$(slot_label "$s")"
+    _notice_session_lines "$s"
   fi
   _checkpoint_print "$s" "" "Checkpoint" \
     || printf 'No checkpoint yet. Record one at each milestone: agentws checkpoint set --phase ... --next ...\n'

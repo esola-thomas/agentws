@@ -99,6 +99,7 @@ config_parse() { # config_parse <file>
   local r_slots="" r_fmt="" r_ref="" r_excl="" r_ttl="" r_lockdir="" r_provider_path=""
   local r_auto_refresh="" r_auto_release="" r_auto_release_minutes=""
   local r_tend_interval="" r_tend_refresh="" r_tend_reap="" r_tend_fix_env="" r_tend_self_update=""
+  local r_session_compress="" r_session_remove=""
 
   while IFS= read -r raw || [ -n "$raw" ]; do
     n=$((n + 1))
@@ -184,6 +185,8 @@ config_parse() { # config_parse <file>
       tend_reap)           r_tend_reap="$(config_scalar "$val")" ;;
       tend_fix_env)        r_tend_fix_env="$(config_scalar "$val")" ;;
       tend_self_update)    r_tend_self_update="$(config_scalar "$val")" ;;
+      session_compress_days) r_session_compress="$(config_scalar "$val")" ;;
+      session_remove_days)   r_session_remove="$(config_scalar "$val")" ;;
       lock_dir)           r_lockdir="$(config_scalar "$val")" ;;
       slots)
         if [ -n "$dval" ]; then
@@ -245,11 +248,29 @@ config_parse() { # config_parse <file>
   case "$AGENTWS_TEND_INTERVAL_MINUTES" in
     ''|*[!0-9]*) die "$f: tend_interval_minutes must be a positive integer, got '$AGENTWS_TEND_INTERVAL_MINUTES'" ;;
   esac
+  # Session artifact retention: compress a session nobody used for this many
+  # days, remove it this many days after its last use. 0 turns a step off.
+  AGENTWS_SESSION_COMPRESS_DAYS="${r_session_compress:-90}"
+  AGENTWS_SESSION_REMOVE_DAYS="${r_session_remove:-180}"
+  case "$AGENTWS_SESSION_COMPRESS_DAYS" in
+    ''|*[!0-9]*) die "$f: session_compress_days must be a non-negative integer, got '$AGENTWS_SESSION_COMPRESS_DAYS'" ;;
+  esac
+  case "$AGENTWS_SESSION_REMOVE_DAYS" in
+    ''|*[!0-9]*) die "$f: session_remove_days must be a non-negative integer, got '$AGENTWS_SESSION_REMOVE_DAYS'" ;;
+  esac
+  AGENTWS_SESSION_COMPRESS_DAYS=$((10#$AGENTWS_SESSION_COMPRESS_DAYS))
+  AGENTWS_SESSION_REMOVE_DAYS=$((10#$AGENTWS_SESSION_REMOVE_DAYS))
+  if [ "$AGENTWS_SESSION_COMPRESS_DAYS" -gt 0 ] && [ "$AGENTWS_SESSION_REMOVE_DAYS" -gt 0 ] \
+     && [ "$AGENTWS_SESSION_REMOVE_DAYS" -le "$AGENTWS_SESSION_COMPRESS_DAYS" ]; then
+    die "$f: session_remove_days ($AGENTWS_SESSION_REMOVE_DAYS) must be greater than session_compress_days ($AGENTWS_SESSION_COMPRESS_DAYS)"
+  fi
   AGENTWS_TEND_INTERVAL_MINUTES="$(printf '%s' "$AGENTWS_TEND_INTERVAL_MINUTES" | sed 's/^0*//')"
   [ -n "$AGENTWS_TEND_INTERVAL_MINUTES" ] || die "$f: tend_interval_minutes must be positive"
 
   AGENTWS_ROOT="$(config_canon "$(config_expand "$r_root")")"
   AGENTWS_LOCK_DIR="$(config_canon "$(config_expand "${r_lockdir:-{root\}/.agentws/locks}")")"
+  # Session artifacts always live beside the farm the agent runs in.
+  AGENTWS_SESSIONS_DIR="$AGENTWS_ROOT/.agentws/sessions"
 
   # provider_path: space-separated directories searched for <provider>.sh before
   # the bundled providers/. Lets a private, project-specific provider live next
@@ -354,6 +375,9 @@ cmd_config() {
     printf 'tend_reap            %s\n' "$AGENTWS_TEND_REAP"
     printf 'tend_fix_env         %s\n' "$AGENTWS_TEND_FIX_ENV"
     printf 'tend_self_update     %s\n' "$AGENTWS_TEND_SELF_UPDATE"
+    printf 'session_compress_days %s\n' "$AGENTWS_SESSION_COMPRESS_DAYS"
+    printf 'session_remove_days  %s\n' "$AGENTWS_SESSION_REMOVE_DAYS"
+    printf 'sessions_dir         %s\n' "$AGENTWS_SESSIONS_DIR"
     printf 'lock_dir             %s\n' "$AGENTWS_LOCK_DIR"
     local k
     for k in $AGENTWS_P_KEYS; do
@@ -367,7 +391,7 @@ cmd_config() {
   for k in $AGENTWS_P_KEYS; do
     parts+=("$(eval "printf '%s:%s' \"\$(jstr \"\$k\")\" \"\$(jstr \"\$AGENTWS_P_${k}\")\"")")
   done
-  printf '{"config_file":%s,"version":1,"root":%s,"top":%s,"provider":%s,"provider_path":%s,"default_branch":%s,"slots":[%s],"slot_name_format":%s,"reference_slot":%s,"exclude_from_claim":[%s],"ttl_hours":%s,"auto_refresh":%s,"auto_release":%s,"auto_release_minutes":%s,"tend_interval_minutes":%s,"tend_refresh":%s,"tend_reap":%s,"tend_fix_env":%s,"tend_self_update":%s,"lock_dir":%s,"provider_opts":{%s}}\n' \
+  printf '{"config_file":%s,"version":1,"root":%s,"top":%s,"provider":%s,"provider_path":%s,"default_branch":%s,"slots":[%s],"slot_name_format":%s,"reference_slot":%s,"exclude_from_claim":[%s],"ttl_hours":%s,"auto_refresh":%s,"auto_release":%s,"auto_release_minutes":%s,"tend_interval_minutes":%s,"tend_refresh":%s,"tend_reap":%s,"tend_fix_env":%s,"tend_self_update":%s,"session_compress_days":%s,"session_remove_days":%s,"sessions_dir":%s,"lock_dir":%s,"provider_opts":{%s}}\n' \
     "$(jstr "$AGENTWS_CONFIG_FILE")" "$(jstr "$AGENTWS_ROOT")" "$(jstr "$AGENTWS_TOP")" \
     "$(jstr "$AGENTWS_PROVIDER")" "$(jstr "$AGENTWS_CONFIG_PROVIDER_PATH")" "$(jstr "$AGENTWS_DEFAULT_BRANCH")" \
     "$(jjoin "${sl[@]+"${sl[@]}"}")" "$(jstr "$AGENTWS_SLOT_NAME_FORMAT")" \
@@ -376,6 +400,7 @@ cmd_config() {
     "$(jbool "$AGENTWS_AUTO_RELEASE")" "$(jnum "$AGENTWS_AUTO_RELEASE_MINUTES")" \
     "$AGENTWS_TEND_INTERVAL_MINUTES" "$(jbool "$AGENTWS_TEND_REFRESH")" \
     "$(jbool "$AGENTWS_TEND_REAP")" "$(jbool "$AGENTWS_TEND_FIX_ENV")" "$(jbool "$AGENTWS_TEND_SELF_UPDATE")" \
+    "$AGENTWS_SESSION_COMPRESS_DAYS" "$AGENTWS_SESSION_REMOVE_DAYS" "$(jstr "$AGENTWS_SESSIONS_DIR")" \
     "$(jstr "$AGENTWS_LOCK_DIR")" \
     "$(jjoin "${parts[@]+"${parts[@]}"}")"
 }

@@ -57,6 +57,12 @@ tend_reap: true                  # recycle provably finished slots with a stale 
 tend_fix_env: false              # opt in to provider environment provisioning
 tend_self_update: false          # opt in to managed-install updates
 
+# Session artifacts live in {root}/.agentws/sessions/<id>/. tend compresses a
+# session nobody used for session_compress_days and removes it
+# session_remove_days after its last use. 0 turns a step off.
+session_compress_days: 90
+session_remove_days: 180
+
 # Central lock registry, deliberately outside the workspaces so that cleaning a
 # workspace cannot destroy a lock. Canonicalised at load.
 lock_dir: "{root}/.agentws/locks"

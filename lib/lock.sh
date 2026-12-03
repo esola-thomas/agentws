@@ -236,7 +236,7 @@ cmd_lock() (
   local has_reason=0; [ $# -eq 0 ] || has_reason=1
   local reason; reason="$(lock_sanitize "${*:-unspecified}")"
   local f; f="$(lock_file "$slot")"
-  local prev_owner=""
+  local prev_owner="" prev_session="" sid="" sid_new=0 sid_line=""
   provider_slot_exists "$slot" || die "$(slot_name "$slot") does not exist"
 
   mkdir -p "$AGENTWS_LOCK_DIR" 2>/dev/null
@@ -260,6 +260,7 @@ cmd_lock() (
       printf '%s stale lock from %s (%sh old), taking over\n' \
         "$(c_yel NOTE)" "$(lock_read "$slot" owner)" "$(lock_age_hours "$slot")"
       prev_owner="$(lock_read "$slot" owner)"
+      prev_session="$(lock_read "$slot" session)"
       run rm -f "$f"
     elif lock_mine "$slot"; then
       printf '%s you already hold %s\n' "$(c_grn OK)" "$(slot_name "$slot")"
@@ -286,13 +287,31 @@ cmd_lock() (
   # AGENTWS_PID (or legacy WSCTL_PID); without it the lock falls back to TTL
   # expiry, because the agentws process itself exits immediately and must never
   # be used as a liveness proxy.
+  # A checkout by an agent (claim, lock; SESSION_BIND=1) belongs to a session,
+  # created here the first time. Maintenance locks (tend, recycle) have none.
+  if [ "${SESSION_BIND:-0}" -eq 1 ]; then
+    # The same owner retaking its own stale lock stays in that lock's session.
+    if [ -n "$prev_session" ] && [ "$prev_owner" = "$OWNER" ] && session_exists "$prev_session"; then
+      sid="$prev_session"
+    elif sid_line="$(session_for_lock "$reason")"; then
+      sid="${sid_line#* }"
+      [ "${sid_line%% *}" != new ] || sid_new=1
+    else
+      printf '%s could not create a session in %s; locking without one\n' "$(c_yel WARN)" "$(sessions_dir)"
+    fi
+  fi
   local record
-  record="$(lock_record "$reason" "${CLAIM_TASK_ID:-}" "${CLAIM_BRANCH:-}" "${CLAIM_AGENT:-}")"
+  record="$(lock_record "$reason" "${CLAIM_TASK_ID:-}" "${CLAIM_BRANCH:-}" "${CLAIM_AGENT:-}" "$sid")"
   if ( set -o noclobber; printf '%s\n' "$record" > "$f" ) 2>/dev/null; then
     printf '%s locked %s as %s\n' "$(c_grn OK)" "$(slot_name "$slot")" "$OWNER"
     printf '   reason: %s\n' "$reason"
-    checkpoint_on_acquire "$slot" "$prev_owner"
+    if [ -n "$sid" ]; then
+      session_touch "$sid" "$slot" || true
+      printf '   session: %s\n' "$(session_dir "$sid")"
+    fi
+    checkpoint_on_acquire "$slot" "$prev_owner" "$prev_session"
   else
+    [ "$sid_new" -eq 0 ] || session_discard_new "$sid"
     printf '%s lost race for %s, now held by %s\n' "$(c_red BUSY)" "$(slot_name "$slot")" \
       "$(lock_read "$slot" owner 2>/dev/null)"
     return 1
@@ -300,16 +319,16 @@ cmd_lock() (
 )
 
 # One lock record on stdout, for the current OWNER, AGENTWS_PID, and TTL.
-lock_record() { # lock_record <reason> <task_id> <branch> <agent>
+lock_record() { # lock_record <reason> <task_id> <branch> <agent> [session]
   local opid ostart extra=""
   opid="${AGENTWS_PID:-${WSCTL_PID:-}}"
   if [ -n "$opid" ] && [[ "$opid" =~ ^[0-9]+$ ]] && [ -e "$AGENTWS_PROC/$opid" ]; then
     ostart="$(awk '{print $22}' "$AGENTWS_PROC/$opid/stat" 2>/dev/null || true)"
     extra="$(printf 'owner_pid=%s\nowner_start=%s' "$opid" "$ostart")"
   fi
-  printf 'format=%s\nowner=%s\nreason=%s\ntask_id=%s\nbranch=%s\nagent=%s\nepoch=%s\nstamp=%s\nhost=%s\npid=%s\nttl=%s\n%s\n' \
+  printf 'format=%s\nowner=%s\nreason=%s\ntask_id=%s\nbranch=%s\nagent=%s\nsession=%s\nepoch=%s\nstamp=%s\nhost=%s\npid=%s\nttl=%s\n%s\n' \
     "$AGENTWS_LOCK_FORMAT" "$(lock_sanitize "$OWNER")" "$1" \
-    "$(lock_sanitize "$2")" "$(lock_sanitize "$3")" "$(lock_sanitize "$4")" \
+    "$(lock_sanitize "$2")" "$(lock_sanitize "$3")" "$(lock_sanitize "$4")" "$(lock_sanitize "${5-}")" \
     "$(date +%s)" "$(date '+%Y-%m-%d %H:%M:%S')" \
     "$(hostname -s 2>/dev/null)" "$$" "$(lock_claim_ttl_hours)" "$extra"
 }
@@ -318,9 +337,14 @@ lock_record() { # lock_record <reason> <task_id> <branch> <agent>
 # new reason, in one rename. Runs inside cmd_lock's acquisition mutex, so no
 # claim can interleave. Task metadata not given again is kept.
 lock_rebind() { # lock_rebind <slot> <has_reason 0|1> <reason>
-  local slot="$1" f tmp reason="$3" task branch agent
+  local slot="$1" f tmp reason="$3" task branch agent sid
   f="$(lock_file "$slot")"
   [ "$2" -eq 1 ] || reason="$(lock_read "$slot" reason)"
+  # The lock keeps its session; one taken before sessions existed gets one.
+  sid="$(lock_read "$slot" session)"
+  if [ -z "$sid" ] && [ "${SESSION_BIND:-0}" -eq 1 ] && [ "${DRY:-0}" -ne 1 ]; then
+    sid="$(session_for_lock "$reason")" && sid="${sid#* }" || sid=""
+  fi
   task="${CLAIM_TASK_ID:-$(lock_read "$slot" task_id)}"
   branch="${CLAIM_BRANCH:-$(lock_read "$slot" branch)}"
   agent="${CLAIM_AGENT:-$(lock_read "$slot" agent)}"
@@ -329,9 +353,10 @@ lock_rebind() { # lock_rebind <slot> <has_reason 0|1> <reason>
     return 0
   fi
   tmp="$f.rebind.$$"
-  lock_record "$reason" "$task" "$branch" "$agent" > "$tmp" && mv -f "$tmp" "$f" || {
+  lock_record "$reason" "$task" "$branch" "$agent" "$sid" > "$tmp" && mv -f "$tmp" "$f" || {
     rm -f "$tmp"; printf '%s could not rewrite the lock for %s\n' "$(c_red FAIL)" "$(slot_name "$slot")"; return 1
   }
+  [ -z "$sid" ] || session_touch "$sid" "$slot" || true
   printf '%s re-bound %s as %s, pid %s\n' "$(c_grn OK)" "$(slot_name "$slot")" "$OWNER" \
     "$(lock_read "$slot" owner_pid 2>/dev/null || true)"
   printf '   reason: %s\n' "$reason"
