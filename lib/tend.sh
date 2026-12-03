@@ -447,6 +447,10 @@ cmd_tend() {
   elif [ "$mode" != run ]; then
     tend_schedule "$mode"
   else
-    _tend_pass "$check"
+    local rc=0
+    _tend_pass "$check" || rc=$?
+    # policy=auto: tend, not the session hook, applies a newer release.
+    [ "$check" -eq 1 ] || update_auto_apply
+    return "$rc"
   fi
 }

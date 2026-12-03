@@ -20,11 +20,12 @@ cmd_status() {
         missing+=("$(jstr "$(slot_name "$s")")")
       fi
     done
-    printf '{"root":%s,"top":%s,"provider":%s,"default_branch":%s,"ttl_hours":%s,"owner":%s,"liveness_supported":%s,"slots":[%s],"missing":[%s]}' \
+    printf '{"root":%s,"top":%s,"provider":%s,"default_branch":%s,"ttl_hours":%s,"owner":%s,"liveness_supported":%s,"slots":[%s],"missing":[%s],"update_notice":%s}' \
       "$(jstr "$AGENTWS_ROOT")" "$(jstr "$AGENTWS_TOP")" "$(jstr "$AGENTWS_PROVIDER")" \
       "$(jstr "$AGENTWS_DEFAULT_BRANCH")" "$(jnum "$AGENTWS_TTL_HOURS")" "$(jstr "$OWNER")" \
       "$(jbool "$(lock_liveness_supported && echo 1 || echo 0)")" \
-      "$(jjoin "${objs[@]+"${objs[@]}"}")" "$(jjoin "${missing[@]+"${missing[@]}"}")"
+      "$(jjoin "${objs[@]+"${objs[@]}"}")" "$(jjoin "${missing[@]+"${missing[@]}"}")" \
+      "$(n="$(update_notice)"; if [ -n "$n" ]; then jstr "$n"; else printf null; fi)"
     return 0
   fi
 
@@ -88,6 +89,7 @@ cmd_status() {
   done
   [ -n "$missing_names" ] && printf '\n%s\n' "$(c_dim "not created: $missing_names")"
   tend_notice
+  update_notice
   return 0
 }
 

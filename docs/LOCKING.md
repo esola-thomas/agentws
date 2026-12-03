@@ -216,7 +216,7 @@ The default answer. There is no rung after this one that can flip it.
 
 ## Lock format version
 
-`agentws` updates itself, so processes from different versions share one lock
+`agentws` updates in place, so processes from different versions share one lock
 directory: an MCP server started yesterday next to a CLI updated today. Every
 lock records `format=1` as its first line. Only a lock with no `format=` line
 at all is format 1; it was written before the field existed.

@@ -24,8 +24,8 @@ curl -fsSL https://raw.githubusercontent.com/esola-thomas/agentws/main/install.s
 This installs the CLI into `~/.local/bin` and connects every AI tool it finds:
 MCP server, agent skill, and (for Claude Code) a session-start hook that shows
 the farm and a guard hook that enforces the slot contract inside a slot. The
-install updates itself to each new release in the background, at most once a
-day.
+install checks for a new release once a day and, with your approval, updates
+to it.
 
 Requirements: bash, git, and jq. Linux, macOS, or WSL2.
 
@@ -91,10 +91,15 @@ then run `agentws setup claude` to register the MCP server and hooks.
 
 ## Updates
 
-`agentws update` updates now; `agentws version` shows what you run.
-`AGENTWS_NO_AUTO_UPDATE=1` turns background updates off, and
-`AGENTWS_UPDATE_CHANNEL=main` follows `main` instead of releases. Updates only
-fast-forward and never touch a checkout you cloned yourself.
+A managed install checks for a new release once a day and never installs it
+unasked: your agent sees a notice at session start and asks you to update
+(`agentws update`), skip that version (`agentws update --skip <version>`), or
+opt in to automatic updates applied by scheduled `tend` (`agentws update --auto
+on`). `agentws update --check` reports, `agentws update --notify off` silences
+it, and `agentws version` shows what you run. `AGENTWS_NO_AUTO_UPDATE=1` turns
+background checks off, and `AGENTWS_UPDATE_CHANNEL=main` follows `main` instead
+of releases. Updates only fast-forward and never touch a checkout you cloned
+yourself.
 
 ## Optional maintenance
 

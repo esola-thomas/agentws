@@ -442,30 +442,25 @@ piped_install() {
   [[ "$output" == *"development checkout"* ]]
 }
 
-@test "any command triggers a once-a-day background update" {
+@test "any command triggers a once-a-day background check that never installs" {
   make_origin
   git -C "$ORIGIN" tag v9.0.0
   piped_install >/dev/null 2>&1
   git -C "$ORIGIN" commit -q --allow-empty -m next
   git -C "$ORIGIN" tag v9.1.0
-  local home="$HOME/.local/share/agentws" i
+  local home="$HOME/.local/share/agentws" cache="$XDG_STATE_HOME/agentws/update-check" i
   unset AGENTWS_NO_AUTO_UPDATE
 
   run "$HOME/bin/agentws" version
   [ "$status" -eq 0 ]
   [ -f "$XDG_STATE_HOME/agentws/last-check" ]
   for i in $(seq 1 50); do
-    [ "$(git -C "$home" rev-parse HEAD)" = "$(git -C "$ORIGIN" rev-parse v9.1.0)" ] && break
+    [ "$(sed -n 's/^latest=//p' "$cache" 2>/dev/null)" = 9.1.0 ] && break
     sleep 0.2
   done
-  [ "$(git -C "$home" rev-parse HEAD)" = "$(git -C "$ORIGIN" rev-parse v9.1.0)" ]
-
-  # Within the interval, a newer release is not picked up.
-  git -C "$ORIGIN" commit -q --allow-empty -m later
-  git -C "$ORIGIN" tag v9.2.0
-  "$HOME/bin/agentws" version >/dev/null
-  sleep 1
-  [ "$(git -C "$home" rev-parse HEAD)" = "$(git -C "$ORIGIN" rev-parse v9.1.0)" ]
+  [ "$(sed -n 's/^latest=//p' "$cache")" = 9.1.0 ]
+  # Found, not installed: updating needs the user (or policy=auto and tend).
+  [ "$(git -C "$home" rev-parse HEAD)" = "$(git -C "$ORIGIN" rev-parse v9.0.0)" ]
 }
 
 @test "the background check never holds the caller's pipes, even on extra fds" {
@@ -474,7 +469,7 @@ piped_install() {
   unset AGENTWS_NO_AUTO_UPDATE
   # A fetch that hangs: if the detached child kept any pipe open, cat would wait.
   local real; real="$(command -v git)"
-  printf '#!/bin/sh\ncase "$*" in *fetch*) sleep 20 ;; esac\nexec "%s" "$@"\n' "$real" > "$STUBS/git"
+  printf '#!/bin/sh\ncase "$*" in *fetch*|*ls-remote*) sleep 20 ;; esac\nexec "%s" "$@"\n' "$real" > "$STUBS/git"
   chmod +x "$STUBS/git"
   local t0 t1
   t0="$(date +%s)"

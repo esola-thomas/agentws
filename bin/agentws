@@ -4,7 +4,11 @@
 # Usage:
 #   agentws init [repo]            turn a checkout into a farm (--slots N, --root DIR)
 #   agentws setup [harness...]     wire Claude Code, Codex, Copilot, Cursor, Gemini
-#   agentws update                 update a managed install now (--check to only look)
+#   agentws update                 update a managed install now; --check reports
+#                                  installed/latest/policy, --skip V ignores a
+#                                  release, --notify on|off, --auto on|off
+#                                  (on needs a TTY yes or --yes after the user
+#                                  approved: agents never opt in for the user)
 #   agentws use [config]           make a farm the default for every directory
 #   agentws version                print the installed version
 #
@@ -75,8 +79,10 @@
 #
 # An unknown option is refused with exit 2 (EUSAGE), never kept as an argument.
 #
-# Auto-update: an install made by install.sh checks for a new release at most
-# once a day, in the background. AGENTWS_NO_AUTO_UPDATE=1 turns it off;
+# Updates: an install made by install.sh checks for a new release at most once
+# a day, in the background, and never installs it unasked: the session-start
+# hook tells the agent to ask the user. With `update --auto on` a scheduled
+# tend applies it. AGENTWS_NO_AUTO_UPDATE=1 turns the background check off;
 # AGENTWS_UPDATE_CHANNEL=main follows main instead of releases.
 
 set -uo pipefail
@@ -203,7 +209,7 @@ opts_check() { # opts_check <command>
   local allowed o
   set -f
   case "$1" in
-    update)     allowed="--check" ;;
+    update)     allowed="--check --skip --auto --notify" ;;
     setup)      allowed="--check --remove --refresh" ;;
     submodules) allowed="--push --base" ;;
     tend)       allowed="--check --install --uninstall --status --refresh --no-refresh --reap --no-reap --no-fix-env --self-update --no-self-update" ;;
@@ -239,7 +245,10 @@ case "${1:-}" in
     CMD="$1"; shift
     opts_check "$CMD"
     case "$CMD" in
-      hook) cmd_hook "$@" ;;
+      hook) cmd_hook "$@"; rc=$?
+            # The update notice rides on every session start, farm or not.
+            [ "${1:-}" != session-start ] || update_notice 2>/dev/null || true
+            exit "$rc" ;;
       *)    envelope_run "$CMD" "cmd_$CMD" "$@" ;;
     esac
     exit $? ;;
