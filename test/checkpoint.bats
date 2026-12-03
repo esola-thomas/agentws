@@ -39,7 +39,17 @@ setup() {
 
 teardown() { teardown_sandbox; }
 
-cp_file() { printf '%s/%s.checkpoint%s' "$LOCKS" "$1" "${2-}"; }
+# Where the checkpoint of the lock on <slot> lives: its session's checkpoints/,
+# or the lock dir for a lock without a session (or no lock at all).
+cp_file() {
+  local sid=""
+  [ ! -f "$LOCKS/$1.lock" ] || sid="$(sed -n 's/^session=//p' "$LOCKS/$1.lock")"
+  if [ -n "$sid" ]; then
+    printf '%s/.agentws/sessions/%s/checkpoints/%s.checkpoint%s' "$ROOT" "$sid" "$1" "${2-}"
+  else
+    printf '%s/%s.checkpoint%s' "$LOCKS" "$1" "${2-}"
+  fi
+}
 last_json() { printf '%s' "${lines[${#lines[@]}-1]}"; }
 
 # A lock held by "other" whose owner process is gone.
@@ -246,17 +256,33 @@ probe() { # probe <slot> -> "claimable free stale reap"
   [ "$(sed -n 's/^phase=//p' "$(cp_file 1 .prev)")" = old ]
 }
 
-@test "unlock, recycle, and reap delete the checkpoint" {
+@test "unlock and recycle release the slot's checkpoint; its session keeps the record" {
+  local kept
   agentws lock 1 work >/dev/null
   (cd "$ROOT/1_proj" && agentws checkpoint set --phase a >/dev/null)
-  [ -f "$(cp_file 1)" ]
+  kept="$(cp_file 1)"
+  [[ "$kept" == "$ROOT/.agentws/sessions/"*/checkpoints/1.checkpoint ]]
+  [ -f "$kept" ]
   agentws unlock 1 >/dev/null
-  [ ! -e "$(cp_file 1)" ]
+  [ -f "$kept" ]
+  [ ! -e "$LOCKS/1.checkpoint" ]
+  run agentws checkpoint show 1 --json
+  [ "$(last_json | jq -r '.data.checkpoint')" = null ]
 
   agentws lock 2 work >/dev/null
   (cd "$ROOT/2_proj" && git switch -q -c feat/two && agentws checkpoint set --phase b >/dev/null)
+  kept="$(cp_file 2)"
   agentws recycle 2 >/dev/null 2>&1
-  [ ! -e "$(cp_file 2)" ]
+  [ ! -e "$(lock_path 2)" ]
+  [ "$(sed -n 's/^phase=//p' "$kept")" = b ]
+}
+
+@test "unlock and reap delete a checkpoint kept in the lock dir (a lock without a session)" {
+  write_lock_default 1 "owner=tester"
+  (cd "$ROOT/1_proj" && agentws checkpoint set --phase a >/dev/null)
+  [ -f "$LOCKS/1.checkpoint" ]
+  agentws unlock 1 >/dev/null
+  [ ! -e "$LOCKS/1.checkpoint" ]
 
   finish_merged 3 feat/three
   dead_lock 3

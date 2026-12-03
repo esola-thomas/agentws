@@ -52,7 +52,7 @@ notice_file() { printf '%s/%s.notice' "$LOCKS" "$1"; }
   [[ "$err" == *"export DB_NAME=db_1"* ]]
   [[ "$err" == *"Checkpoint with: agentws checkpoint set"* ]]
   [[ "$err" == *"provider chatter on stdout"* ]]
-  [ "$(cat "$(notice_file 1)")" = "$(printf '%s\n' "$err" | sed -n '/^agentws: you hold/,/^Checkpoint with/p')" ]
+  [ "$(cat "$(notice_file 1)")" = "$(printf '%s\n' "$err" | sed -n '/^agentws: you hold/,/are compressed after/p')" ]
 }
 
 @test "--print-env exports the label and the provider env and stays eval-safe" {

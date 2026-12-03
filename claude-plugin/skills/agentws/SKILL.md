@@ -65,15 +65,40 @@ disk in the slot, so a stopped worker can be resumed in the same directory.
    offset ports by the slot number, and follow the notice's project lines.
 3. **Branch now.** `git checkout -b <branch> origin/<base>`. An idle slot is
    parked detached at `origin/<default>`; a commit made there is on no branch.
-4. **Checkpoint at each milestone**, from inside the slot:
+4. **Write artifacts in your session folder**, never in the checkout or the
+   farm root. The claim notice names it (`session_dir` in JSON,
+   `AGENTWS_SESSION_DIR`, `agentws session path`). See "Session artifacts".
+5. **Checkpoint at each milestone**, from inside the slot:
    `agentws checkpoint set --phase <phase> --pr <url> --next '<next step>'`
    (MCP `workspace_checkpoint`). It lives beside the lock, not in the
    checkout. On resume, `agentws checkpoint show` first; it also prints what
    the previous owner left.
-5. **Verify against CI's shape**, not a source checkout: same build artifact,
+6. **Verify against CI's shape**, not a source checkout: same build artifact,
    same pinned linter versions, `git status` clean after any formatter.
-6. **Finish** with the project's PR process, or report the task as blocked
+7. **Finish** with the project's PR process, or report the task as blocked
    with what failed. In a headless run, end with the PR URL.
+
+## Session artifacts
+
+Your first claim creates an agentws session: `<root>/.agentws/sessions/<id>/`.
+Later claims from the same agent session join it, and a worker inside a
+claimed slot belongs to the session of that slot's lock.
+
+- `SESSION.md`: the resume point (goal, done, in flight, blockers, next),
+  current state only. `DECISIONS.md`: append-only, each decision with an id.
+- `reports/` for deliverables, `logs/` and `scratch/` for raw output,
+  `private/` for PII and data exports, `checkpoints/` written by agentws.
+- Fixed names, overwrite in place, never move or rename. An orchestrator owns
+  the session files; a worker writes `logs/<task>/`, `reports/<task>.md`, and
+  its checkpoint.
+- Before starting, `agentws session list`; to continue an earlier session
+  from a new one, `agentws session resume <id>`. On resume read `SESSION.md`,
+  `DECISIONS.md`, `checkpoints/`, then verify the real state.
+- Done: `agentws session close --summary '<one line>'`. Unused sessions are
+  compressed after 90 days and removed after 180.
+
+In Claude Code a note from the `agentws hook pre-tool-use` hook flags an
+artifact written to the farm root or a slot root. Move it to the session.
 
 ## Recycle (orchestrator, after merge)
 
