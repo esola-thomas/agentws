@@ -25,12 +25,13 @@ the server is wrong.
 
 ## Tools
 
-Thirteen tools cover acquisition, inspection, checkpoints, maintenance,
+Fourteen tools cover acquisition, inspection, checkpoints, maintenance,
 creation, and end-of-task cleanup.
 
 | Tool | Required arguments |
 |---|---|
 | `workspace_status` | `session` |
+| `workspace_locks` | none (optional `session`; read-only, lists every lock) |
 | `workspace_claim` | `session`, `reason` (optional `session_pid`, `ttl`, `task_id`, `branch`, `agent`, `require_env`, `slot`). The result carries `label` and `claim_warnings`; provider environment values, bootstrap hints, and notices are kept out of MCP responses. |
 | `workspace_lock` | `session`, `slot`, `reason` (optional `session_pid`, `ttl`, and structured metadata) |
 | `workspace_release` | `session`, `slot` |
@@ -65,7 +66,9 @@ identity they would all share one lock owner string, and session B's release
 would silently free session A's lock. So every call carries a `session` string,
 the lock owner is `<prefix>:<session>`, and `workspace_release` re-reads the
 lock and refuses with `not_owner` when the recorded owner is not this session's.
-Use one stable value for the whole session.
+Use one stable value for the whole session. The read-only `workspace_locks`
+is the one exception: it scopes nothing and changes nothing, so it takes no
+required arguments.
 
 ### `session_pid` is optional and rarely needed
 
