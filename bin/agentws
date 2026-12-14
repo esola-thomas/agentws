@@ -60,11 +60,18 @@
 # stale the moment that process dies, instead of waiting out the TTL. Without
 # AGENTWS_PID the lock expires by TTL only. The plain pid= field is the agentws
 # process itself and is never used for liveness - it has already exited.
+# Default lock owner: with a usable AGENTWS_HARNESS_SESSION or
+# CLAUDE_CODE_SESSION_ID (non-empty, only [A-Za-z0-9._-]) the owner is
+# user@host:s-<first 12 id chars>, stable across the fresh shell each harness
+# call spawns; without one it is user@host:pid. Liveness is unaffected: it
+# reads owner_pid, never the owner string.
 # Legacy WSCTL_PID / WSCTL_OWNER are honoured as fallbacks.
 #
 # Options: --dry-run     print what would happen, change nothing
 #          --yes         skip confirmation on destructive actions
-#          --owner ID    identity to lock as (default: $AGENTWS_OWNER, else user@host:pid)
+#          --owner ID    identity to lock as (default: $AGENTWS_OWNER, else
+#                        user@host:s-<12-char session id> if the harness names
+#                        one, else user@host:pid)
 #          --session ID  same as --owner; matches the MCP tools' session string
 #          --ttl H       per-lock lifetime in hours, clamped to ttl_hours
 #          --task-id ID  structured task id stored on a claim
@@ -170,8 +177,25 @@ CP_BODY_FILE=""
 # shellcheck source=../lib/tend.sh
 . "$AGENTWS_LIB_DIR/tend.sh"
 
-OWNER="${AGENTWS_OWNER:-${WSCTL_OWNER:-${USER}@$(hostname -s 2>/dev/null || echo host):$$}}"
-# An owner someone chose (not the user@host:pid default) names its session.
+OWNER="${AGENTWS_OWNER:-${WSCTL_OWNER:-}}"
+if [ -z "$OWNER" ]; then
+  # Default owner. A harness (Claude Code and friends) spawns a fresh shell per
+  # call, so a $$-based owner changed on every call and unlock refused the
+  # caller's own lock. With a usable harness session id (non-empty, only
+  # [A-Za-z0-9._-], deliberately inlined from session_harness_id in
+  # lib/session.sh) the default is user@host:s-<first 12 id chars>: stable
+  # across the shell churn.
+  # With no usable id the old user@host:pid default stands.
+  OWNER_SID="${AGENTWS_HARNESS_SESSION:-${CLAUDE_CODE_SESSION_ID:-}}"
+  case "$OWNER_SID" in ''|*[!A-Za-z0-9._-]*) OWNER_SID="" ;; esac
+  OWNER_HOST="$(hostname -s 2>/dev/null || echo host)"
+  if [ -n "$OWNER_SID" ]; then
+    OWNER="${USER}@${OWNER_HOST}:s-${OWNER_SID:0:12}"
+  else
+    OWNER="${USER}@${OWNER_HOST}:$$"
+  fi
+fi
+# An owner someone chose (not the derived default) names its session.
 OWNER_EXPLICIT=0
 [ -z "${AGENTWS_OWNER:-${WSCTL_OWNER:-}}" ] || OWNER_EXPLICIT=1
 TTL_OVERRIDE="${AGENTWS_TTL:-${WSCTL_TTL:-}}"
