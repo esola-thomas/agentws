@@ -9,7 +9,7 @@
 # Three rules this file exists to enforce:
 #
 #  1. Owner scoping. One server process can serve several agent sessions.
-#     Every tool call carries a required `session` string and the lock owner
+#     Every tool call except the read-only workspace_locks carries a required `session` string and the lock owner
 #     is derived from it, so two sessions never share an owner string.
 #     workspace_release re-reads the lock and refuses unless the recorded
 #     owner is exactly this session's owner.
