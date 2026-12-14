@@ -212,6 +212,11 @@ tools_json() {
     "session":{"type":"string","description":"Stable identifier for this agent session. Use the same value for every call in the session. Lock ownership is scoped to it."}},
    "required":["session"]}},
 
+ {"name":"workspace_locks",
+  "description":"List every slot lock with its owner, reason, age, remaining TTL, and stale or orphan state, exactly as the CLI's locks --json reports it. Read-only: takes no lock, releases nothing, and changes no state. An empty data.locks list when nothing is locked.",
+  "inputSchema":{"type":"object","properties":{
+    "session":{"type":"string","description":"Optional. The listing is unscoped: every lock is returned regardless of it."}}}},
+
  {"name":"workspace_claim",
   "description":"Lock the first free workspace slot, preferring environment-ready slots, and return its path, environment state, and label (suffix for databases, containers, and temp dirs you create outside the checkout). Provider environment values, bootstrap hints, and notices are not returned. With slot, claim only that slot, with the same refusals.",
   "inputSchema":{"type":"object","properties":{
@@ -352,7 +357,10 @@ tool_call() { # tool_call <name> <arguments-json>
   TOOL_ERR=0; TOOL_OUT=""
 
   sess="$(printf '%s' "$args" | jq -r '.session // empty')"
-  if [ -z "$sess" ]; then
+  # workspace_locks scopes nothing and changes nothing, so it is the one tool
+  # with no required arguments; every other tool needs the session to derive
+  # its owner from.
+  if [ -z "$sess" ] && [ "$name" != workspace_locks ]; then
     fail_tool "$name" EUSAGE "session is required: pass a stable identifier for this agent session so lock ownership can be scoped to it"
     return 0
   fi
@@ -377,6 +385,9 @@ tool_call() { # tool_call <name> <arguments-json>
   case "$name" in
     workspace_status)
       ws_call "$owner" "" status --json || true ;;
+
+    workspace_locks)
+      ws_call "$owner" "" locks --json || true ;;
 
     workspace_claim)
       if [ -z "$reason" ]; then
