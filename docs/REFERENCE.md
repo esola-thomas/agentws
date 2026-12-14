@@ -52,7 +52,11 @@ the next command in a slot you do not hold.
 
 Export `AGENTWS_PID=$$` (a shell that outlives the task) and
 `AGENTWS_OWNER="<harness>:<task>"` before claiming. The lock then goes stale the
-moment that process dies, instead of waiting out its TTL. `--force` exists on
+moment that process dies, instead of waiting out its TTL. With no explicit
+owner, the default is `user@host:s-<first 12 id chars>` when
+`AGENTWS_HARNESS_SESSION` (or `CLAUDE_CODE_SESSION_ID`) holds a usable id
+(non-empty, only `[A-Za-z0-9._-]`), stable across the fresh shell a harness
+spawns per call, and `user@host:pid` otherwise. `--force` exists on
 the CLI only, for a human who has confirmed an agent is gone. `--session ID` is
 the same as `--owner ID`; the MCP server's owner for a session is
 `<AGENTWS_OWNER_PREFIX>:<session>`, so pass that to share a lock between the

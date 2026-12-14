@@ -438,3 +438,37 @@ SH
   [ ! -e "$(cp_file 1)" ]
   [ -z "$(find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'agentws-mcp-body.*' -newer "$CONFIG" 2>/dev/null)" ]
 }
+
+@test "MCP workspace_checkpoint infers set when action is omitted and fields are given" {
+  local mcp="$AGENTWS_REPO_ROOT/mcp/agentws-mcp" out
+  agentws --owner mcp:s1 lock 1 work >/dev/null
+  mcp_call() { printf '%s\n' "$1" | (cd "$ROOT/1_proj" && "$mcp" 2>/dev/null) | sed -e 's/^Content-Length:[^{]*//' | jq -r '.result.content[0].text'; }
+  out="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace_checkpoint","arguments":{"session":"s1","phase":"inferred","pr":"https://example.invalid/pr/3"}}}')"
+  [ "$(printf '%s' "$out" | jq -r '.ok')" = true ]
+  [ "$(sed -n 's/^phase=//p' "$(cp_file 1)")" = inferred ]
+  [ "$(sed -n 's/^pr=//p' "$(cp_file 1)")" = "https://example.invalid/pr/3" ]
+}
+
+@test "MCP workspace_checkpoint infers show when action and fields are both omitted" {
+  local mcp="$AGENTWS_REPO_ROOT/mcp/agentws-mcp" out before after
+  agentws --owner mcp:s1 lock 1 work >/dev/null
+  (cd "$ROOT/1_proj" && agentws checkpoint set --phase keep >/dev/null)
+  before="$(cat "$(cp_file 1)")"
+  mcp_call() { printf '%s\n' "$1" | (cd "$ROOT/1_proj" && "$mcp" 2>/dev/null) | sed -e 's/^Content-Length:[^{]*//' | jq -r '.result.content[0].text'; }
+  out="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace_checkpoint","arguments":{"session":"s1"}}}')"
+  [ "$(printf '%s' "$out" | jq -r '.ok')" = true ]
+  [ "$(printf '%s' "$out" | jq -r '.data.checkpoint.phase')" = keep ]
+  after="$(cat "$(cp_file 1)")"
+  [ "$before" = "$after" ]
+}
+
+@test "MCP workspace_checkpoint still rejects an unknown action with EUSAGE" {
+  local mcp="$AGENTWS_REPO_ROOT/mcp/agentws-mcp" out
+  agentws --owner mcp:s1 lock 1 work >/dev/null
+  mcp_call() { printf '%s\n' "$1" | (cd "$ROOT/1_proj" && "$mcp" 2>/dev/null) | sed -e 's/^Content-Length:[^{]*//' | jq -r '.result.content[0].text'; }
+  out="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace_checkpoint","arguments":{"session":"s1","action":"bogus","phase":"x"}}}')"
+  [ "$(printf '%s' "$out" | jq -r '.ok')" = false ]
+  [ "$(printf '%s' "$out" | jq -r '.error.code')" = EUSAGE ]
+  [ "$(printf '%s' "$out" | jq -r '.error.message')" = "action must be set, show, or clear" ]
+  [ ! -e "$(cp_file 1)" ]
+}

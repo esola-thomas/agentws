@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. Format follows
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-14
+
+### Added
+
+- MCP `workspace_locks`: a read-only tool listing every lock with owner, age
+  and orphan state. It is the one tool that needs no `session`.
+
+### Changed
+
+- The default CLI lock owner is `user@host:s-<12-char session id>` when the
+  harness exports `CLAUDE_CODE_SESSION_ID` (or `AGENTWS_HARNESS_SESSION`), so
+  `unlock` and `recycle` from a later shell no longer refuse as "not you". Without
+  a session id it is still `user@host:pid`.
+- MCP `workspace_checkpoint` infers `action` when it is omitted: `set` if any
+  field is given, `show` otherwise. An unknown action is still an error.
+
 ## [0.0.9] - 2026-12-03
 
 0.0.7 and 0.0.8 were never tagged, so this is the first release since 0.0.6
