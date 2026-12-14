@@ -301,11 +301,11 @@ tools_json() {
   "description":"Read or record where the task in a slot stands: phase, PR, next step, note, and an optional free-text body. set merges the given fields; show also returns the checkpoint a previous owner left when its stale lock was taken over. set and clear need the slot to be locked, and this session to hold the lock or the server to run inside the slot. Advisory only: no lock or claim decision reads it.",
   "inputSchema":{"type":"object","properties":{
     "session":{"type":"string"},
-    "action":{"type":"string","enum":["set","show","clear"]},
+    "action":{"type":"string","enum":["set","show","clear"],"description":"Optional. When omitted: set if any of phase, pr, next, note, or body is given, show otherwise."},
     "slot":{"type":"string","description":"Slot id or workspace name. Defaults to the slot holding the server's working directory."},
     "phase":{"type":"string"},"pr":{"type":"string"},"next":{"type":"string"},"note":{"type":"string"},
     "body":{"type":"string","description":"Free-text body, replacing any earlier one. set only."}},
-   "required":["session","action"]}},
+   "required":["session"]}},
 
  {"name":"workspace_done",
   "description":"Mark a merged task done by recycling its slot and releasing this session's lock.",
@@ -497,6 +497,15 @@ tool_call() { # tool_call <name> <arguments-json>
     workspace_checkpoint)
       local action bodyf="" k v
       action="$(printf '%s' "$args" | jq -r '.action // empty')"
+      if [ -z "$action" ]; then
+        # An omitted action is inferred: any field only set writes means set,
+        # anything else means show. A non-empty unknown action still fails.
+        if [ "$(printf '%s' "$args" | jq -r 'has("phase") or has("pr") or has("next") or has("note") or has("body")')" = true ]; then
+          action="set"
+        else
+          action="show"
+        fi
+      fi
       case "$action" in
         set|show|clear) ;;
         *) fail_tool "$name" EUSAGE "action must be set, show, or clear"; return 0 ;;
