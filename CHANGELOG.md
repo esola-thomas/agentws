@@ -6,6 +6,8 @@ All notable changes to this project are recorded here. Format follows
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-14
+
 ### Added
 
 - MCP `workspace_locks`: a read-only tool listing every lock with owner, age
