@@ -44,6 +44,15 @@ teardown() { teardown_sandbox; }
   grep -Eq "^owner=${USER}@[A-Za-z0-9._-]+:[0-9]+$" "$(lock_path 1)"
 }
 
+@test "an unset USER falls back to the login name" {
+  unset USER
+  run agentws lock 1 "work"
+  [ "$status" -eq 0 ]
+  grep -Eq "^owner=$(id -un)@[A-Za-z0-9._-]+:[0-9]+$" "$(lock_path 1)"
+  run agentws status
+  [ "$status" -eq 0 ]
+}
+
 @test "AGENTWS_OWNER wins over a session id" {
   export AGENTWS_OWNER="harness:task-7"
   export CLAUDE_CODE_SESSION_ID="ffff0000eeee1111"

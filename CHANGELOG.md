@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. Format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Without an explicit owner, every command died with `USER: unbound variable`
+  when `USER` was unset (cron, systemd, a stripped headless environment). The
+  owner now falls back to `id -un`.
+
 ## [0.0.10] - 2026-12-14
 
 ### Added
